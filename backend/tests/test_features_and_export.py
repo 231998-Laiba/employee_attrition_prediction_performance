@@ -53,7 +53,7 @@ def test_learned_statistics_come_only_from_fit_data():
 
 
 def test_deployed_pipeline_contains_feature_engineering():
-    assert "engineer" in MODEL.named_steps and len(FEATURES) == 30
+    assert "engineer" in MODEL.named_steps and "clean" in MODEL.named_steps and len(FEATURES) == 34
 
 
 def test_report_documents_research_results():

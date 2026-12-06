@@ -1,0 +1,142 @@
+@if (state.report(); as r) {
+  <div class="page-intro" reveal>
+    <div>
+      <h2>Model &amp; research</h2>
+      <p class="muted">Evidence behind the scores: reproduction of Pratama, Fatchan &amp; Hadikristanto (2024), the honest result, and what is new.</p>
+    </div>
+  </div>
+  <div class="tabs page-tabs" role="tablist">
+    @for (t of tabs; track t.id) {
+      <button type="button" role="tab" class="tab" [class.active]="tab() === t.id" [attr.aria-selected]="tab() === t.id" (click)="tab.set(t.id)">{{ t.label }}</button>
+    }
+  </div>
+
+  @switch (tab()) {
+    @case ('results') {
+      <div class="grid-2">
+        <article class="card" reveal>
+          <span class="eyebrow">Headline</span>
+          <h3>Best model: {{ r.champion }}, {{ pct(champ()!.accuracy) }} accuracy</h3>
+          <p class="muted small">Same algorithms, features and 80/20 protocol as the paper, tuned with 5-fold CV on the training split only.
+            Nested CV: {{ pct(r.nested_cv[r.champion]['accuracy'].mean) }} ± {{ pct(r.nested_cv[r.champion]['accuracy'].std) }}.
+            Bootstrap 95% CI on the test set: {{ pct(r.bootstrap_ci.accuracy[0]) }}–{{ pct(r.bootstrap_ci.accuracy[1]) }}.</p>
+          <ul class="checks">
+            <li>Target "≥ 75%": <b>met</b> ({{ pct(champ()!.accuracy) }} accuracy, ROC-AUC {{ champ()!.roc_auc | number: '1.3-3' }})</li>
+            <li>Target "&gt; 90%": <b>not honestly reachable</b> on this data; the majority-class baseline is already {{ pct(r.dataset.majority_baseline_accuracy) }}, and the 95% CI tops out at {{ pct(r.bootstrap_ci.accuracy[1]) }}.</li>
+            <li>The paper's 97.7% (RF) is reproduced only by the leaky protocol below.</li>
+          </ul>
+        </article>
+        <article class="card" reveal>
+          <span class="eyebrow">Can the paper's Table 1 be reproduced?</span>
+          <h3>Closest protocol: {{ r.paper_protocol.closest }}</h3>
+          <div class="table-wrap">
+            <table class="data compact">
+              <thead><tr><th>Protocol</th><th>RF dept-mean acc</th><th>LR dept-mean acc</th><th>Mean gap to paper</th></tr></thead>
+              <tbody>
+                <tr class="muted"><td>Paper (as published)</td><td>{{ pct(r.paper.headline_accuracy['Random Forest']) }}</td><td>{{ pct(r.paper.headline_accuracy['Logistic Regression']) }}</td><td>—</td></tr>
+                @for (p of protocols(); track p.name) {
+                  <tr [class.hl]="p.closest"><td>{{ p.name }}</td><td>{{ pct(p.rf_department_mean_accuracy) }}</td><td>{{ pct(p.lr_department_mean_accuracy) }}</td><td>{{ p.mean_abs_gap | number: '1.3-3' }}</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          <p class="muted small">{{ r.paper_protocol.note }} With per-department models and duplicates leaking across the split, the Random Forest reaches
+            {{ pct(r.paper_protocol.protocols[r.paper_protocol.closest].rf_department_mean_accuracy) }}, close to the paper's 97.7%.
+            {{ pct(r.leakage_audit.test_leavers_also_in_train) }} of "test" leavers are copies of training rows. Exact equality is impossible because the paper publishes no seed or split.</p>
+        </article>
+      </div>
+      <app-research [report]="r" />
+    }
+    @case ('novelty') {
+      <article class="card novelty-hero" reveal>
+        <span class="badge-novel">Project novelty</span>
+        <h3>{{ r.novelty.name }}</h3>
+        <p>Retention advice and budget plans that stay valid across <b>{{ r.novelty.n_models }} equally plausible models</b>, not just one.
+          The plausible models score test ROC-AUC {{ r.novelty.plausible_model_test_auc.min | number: '1.3-3' }}–{{ r.novelty.plausible_model_test_auc.max | number: '1.3-3' }}, all about as good as the champion, yet they disagree on
+          {{ pct(r.novelty.fragile_pair_share, 0) }} of the {{ r.novelty.pairs_evaluated }} employee–action pairs. The planner maximises the plan's average saving in the
+          worst 5% of models (CVaR) within the HR budget.</p>
+        <div class="table-wrap">
+          <table class="data compact">
+            <thead><tr><th>Budget</th><th>Single-model plan: worst 5%</th><th>chance of loss</th><th>Robust plan: worst 5%</th><th>chance of loss</th></tr></thead>
+            <tbody>
+              @for (p of r.novelty.budget_curve; track p.budget) {
+                <tr><td>{{ money(p.budget) }}</td><td [class.bad]="p.naive.cvar05 < 0">{{ money(p.naive.cvar05) }}</td><td>{{ pct(p.naive.probability_of_loss) }}</td>
+                  <td class="good">{{ money(p.robust.cvar05) }}</td><td>{{ pct(p.robust.probability_of_loss) }}</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        <p class="muted small">Backtest at {{ money(r.novelty.default_plan.budget) }}: {{ r.novelty.default_plan.robust.backtest.actual_leavers_targeted }} of the
+          {{ r.novelty.default_plan.robust.backtest.targeted }} employees the robust plan targets actually left
+          ({{ pct(r.novelty.default_plan.robust.backtest.leaver_rate_targeted, 0) }} vs {{ pct(r.novelty.default_plan.robust.backtest.cohort_leaver_rate, 0) }} base rate), so the budget goes to real leavers.</p>
+      </article>
+      <article class="card" reveal>
+        <h3>Is it new? Closest prior work and the difference</h3>
+        <div class="table-wrap">
+          <table class="data compact prior">
+            <thead><tr><th>Prior work</th><th>What it does</th><th>What it does not do</th></tr></thead>
+            <tbody>
+              <tr><td>Pratama et al. 2024 (base paper)</td><td>Predicts attrition with LR and RF, by department</td><td>No interventions, no budget, no model uncertainty</td></tr>
+              <tr><td>Counterfactual–Dialectical Optimization, MDPI <i>Information</i> 16(12):1053, 2025</td><td>Prediction, causal effects and budget-constrained allocation of retention strategies</td><td>Its published abstract describes no optimisation against a set of plausible predictive models and no CVaR objective</td></tr>
+              <tr><td>Employee Impact Budget Optimizer (GitHub, OctavioPB)</td><td>Integer-programming retention budget, Monte Carlo forecast bands, synthetic data</td><td>One fitted classifier; uncertainty only on forecasts, not on the model</td></tr>
+              <tr><td>Robust counterfactuals: ROAR, BetaRCE, ElliCE</td><td>Explanations that stay valid under model changes</td><td>One person at a time; no HR budget or portfolio</td></tr>
+              <tr><td>Predictive churn and the Rashomon set (arXiv 2402.07745)</td><td>Studies how near-optimal models disagree</td><td>Analysis only; no decisions, no attrition planner</td></tr>
+              <tr><td>Commercial HR analytics (e.g. Visier, Workday)</td><td>Flight-risk scores and dashboards</td><td>No published model-multiplicity-robust budget planning</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="muted small">In our literature and GitHub search we found no attrition work that (1) scores every employee–action pair across an ensemble of plausible models,
+          (2) reports model agreement for each recommendation, and (3) optimises the budget for the worst-case (CVaR) total saving. This is "not found in prior work we
+          searched", not a guarantee. Supporting analyses that do exist elsewhere (cost-sensitive thresholds, what-if advice, leakage audit) are listed separately and not claimed as novel.</p>
+      </article>
+    }
+    @case ('decisions') { <app-novelty [report]="r" /> }
+    @case ('method') {
+      <ol class="pipeline" reveal>
+        <li><b>1</b><span>Data</span><small>IBM HR, {{ r.dataset.rows }} rows × 35 columns; all 34 inputs accepted</small></li>
+        <li><b>2</b><span>Clean</span><small>constant columns + ID removed inside the pipeline</small></li>
+        <li><b>3</b><span>Engineer</span><small>feature merge + 6 paper features, fitted on train only</small></li>
+        <li><b>4</b><span>Encode</span><small>median / mode imputation, one-hot, StandardScaler</small></li>
+        <li><b>5</b><span>Split &amp; tune</span><small>80/20 stratified, 5-fold grid search, one-SE rule, nested CV</small></li>
+        <li><b>6</b><span>Robust planning</span><small>200 bootstrap models, CVaR knapsack</small></li>
+        <li><b>7</b><span>Serve</span><small>Flask API · in-browser engine · GitHub Pages</small></li>
+      </ol>
+      <div class="grid-2">
+        <article class="card" reveal>
+          <h4>All 35 dataset columns</h4>
+          <p class="muted small">Target: <code>Attrition</code>. Inputs (34): 30 used by the model, plus <code>EmployeeNumber</code> (ID),
+            <code>EmployeeCount</code>, <code>Over18</code> and <code>StandardHours</code>, which are constant and removed by the paper's cleaning step
+            (<code>PaperColumnCleaner</code>). Engineered (7): Education×Field, Avg age in department, Age category, Tenure ratio, Experience per year, Salary category, Hourly-rate efficiency.
+            Model input after encoding: {{ r.dataset.model_features }} columns.</p>
+        </article>
+        <article class="card" reveal>
+          <h4>Limitations &amp; responsible use</h4>
+          <ul class="ticks">
+            <li>One public dataset; only {{ r.dataset.left }} leavers limits precision on the minority class.</li>
+            <li>Associational model: actions are model what-ifs, not proven causal effects.</li>
+            <li>Protected attributes are never used as levers; a fairness audit is needed before real use.</li>
+            <li>Decision support only. Never the sole basis for HR decisions.</li>
+          </ul>
+          <p class="muted small">Trained {{ r.trained_at }} · model v{{ r.model_version }} ·
+            @for (l of r.library_versions | keyvalue; track l.key) { {{ l.key }} {{ l.value }} · }</p>
+        </article>
+      </div>
+      <article class="card arch" reveal>
+        <h4>Deployment architecture (lab manual stages)</h4>
+        <div class="arch-flow">
+          <div class="node">Angular 21 SPA<small>localhost:4200</small></div><span class="arrow">/api →</span>
+          <div class="node">Dev proxy<small>proxy.conf.json</small></div><span class="arrow">→</span>
+          <div class="node accent">Flask REST API<small>/health /schema /report /predict /plan /actions /cost-analysis</small></div><span class="arrow">→</span>
+          <div class="node">sklearn Pipeline<small>model_bundle.joblib</small></div>
+        </div>
+        <div class="arch-flow">
+          <div class="node">git push</div><span class="arrow">→</span>
+          <div class="node">GitHub Actions<small>pytest · retrain · vitest · ng build</small></div><span class="arrow">→</span>
+          <div class="node accent">GitHub Pages<small>static app + in-browser engine</small></div>
+        </div>
+      </article>
+    }
+  }
+} @else {
+  <div class="card"><div class="skeleton"><span></span><span></span></div></div>
+}

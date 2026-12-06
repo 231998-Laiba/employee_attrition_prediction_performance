@@ -1,39 +1,7 @@
 @let r = report();
-<div class="novel-cards">
-  <article class="card novel" reveal style="--d: 0">
-    <span class="n-num">01</span>
-    <h4>Prescriptive retention actions</h4>
-    <p class="muted small">The paper only predicts. For Medium/High-risk employees the system searches one-change what-if scenarios on
-      HR-controllable factors (overtime, travel, stock options, salary hike, training, work-life balance, job satisfaction) and returns the
-      three that lower risk most. Protected attributes are never changed. Try “Apply &amp; re-score” in the predictor.</p>
-    <a class="link" href="#predict">Open the predictor →</a>
-  </article>
-  <article class="card novel" reveal style="--d: 1">
-    <span class="n-num">02</span>
-    <h4>Cost-sensitive decisions</h4>
-    <p class="muted small">Instead of a fixed 0.5 cut-off, the action threshold minimises expected cost (missed leaver vs. intervention)
-      using out-of-fold training predictions only, then is validated on the untouched test set.</p>
-    <a class="link" href="#cost">Explore the cost model ↓</a>
-  </article>
-  <article class="card novel" reveal style="--d: 2">
-    <span class="n-num">03</span>
-    <h4>Leakage audit of the paper</h4>
-    <p class="muted small">A controlled experiment shows the paper's ~97% scores are reproducible only when duplicates leak across the split
-      ({{ pct(r.leakage_audit.test_leavers_also_in_train) }}% of leaky test leavers were memorised), and documents the honest ceiling.</p>
-    <a class="link" href="#research">See the evidence ↑</a>
-  </article>
-  <article class="card novel" reveal style="--d: 3">
-    <span class="n-num">04</span>
-    <h4>Department risk management</h4>
-    <p class="muted small">Turns individual scores into a portfolio view per department (the paper's “risk management” idea), plus a
-      serverless, parity-tested in-browser engine so the public site gives real predictions.</p>
-    <a class="link" href="#risk">View risk portfolio ↓</a>
-  </article>
-</div>
-
 <div class="grid-2">
   <article class="card" id="cost" reveal>
-    <span class="eyebrow">Novelty 02</span>
+    <span class="eyebrow">Supporting analysis</span>
     <h3>Cost-sensitive decision threshold</h3>
     <p class="muted small">Drag the sliders: the optimal threshold and savings are recomputed from training out-of-fold predictions.</p>
     <div class="sliders">
@@ -83,7 +51,7 @@
   </article>
 
   <article class="card" id="risk" reveal>
-    <span class="eyebrow">Novelty 04 · Risk management</span>
+    <span class="eyebrow">Supporting analysis · risk management</span>
     <h3>Department risk portfolio</h3>
     <p class="muted small">Champion risk bands for the {{ riskTotals().n }} held-out employees. Bands: Low &lt; {{ pct(r.risk_bands.low) }}% ≤ Medium &lt; {{ pct(r.risk_bands.high) }}% ≤ High.</p>
     <div class="stack-list">

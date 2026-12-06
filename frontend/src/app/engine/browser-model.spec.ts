@@ -1,6 +1,7 @@
 import modelJson from '../../../public/model-browser.json';
 import fixtures from './parity-fixtures.json';
-import { BrowserModel, costAnalysis, engineer, predict, predictProba, recommendations, riskLevel, validate } from './browser-model';
+import { BrowserModel, costAnalysis, engineer, predict, predictProba, riskLevel, validate } from './browser-model';
+import { robustRecommendations } from './robust-planner';
 
 const model = modelJson as unknown as BrowserModel;
 type Fixture = { input: Record<string, string | number>; probability: number };
@@ -33,6 +34,13 @@ describe('in-browser model (parity with the Python pipeline)', () => {
     expect(r.engine).toBe('browser');
   });
 
+  it('accepts all 35 columns and fills the constant/ID columns when omitted', () => {
+    const { EmployeeCount, Over18, StandardHours, EmployeeNumber, ...rest } = (fixtures as Fixture[])[0].input;
+    expect(model.features.length).toBe(34);
+    expect(validate(model, rest)).toEqual([]);
+    expect(predict(model, rest).probability_leave).toBeCloseTo(predictProba(model, (fixtures as Fixture[])[0].input), 3);
+  });
+
   it('rejects invalid input like the API', () => {
     const bad = { ...(fixtures as Fixture[])[0].input, Age: 500, Department: 'Pirates' };
     expect(validate(model, bad).length).toBe(2);
@@ -42,7 +50,7 @@ describe('in-browser model (parity with the Python pipeline)', () => {
   it('recommendations only lower risk and never touch protected attributes', () => {
     const risky = { ...(fixtures as Fixture[])[0].input, OverTime: 'Yes', JobSatisfaction: 1, WorkLifeBalance: 1, EnvironmentSatisfaction: 1 };
     const base = predictProba(model, risky);
-    const recs = recommendations(model, risky);
+    const recs = robustRecommendations(model, risky);
     expect(recs.length).toBeGreaterThan(0);
     for (const r of recs) {
       expect(['Age', 'Gender', 'MaritalStatus']).not.toContain(r.feature);

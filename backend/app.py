@@ -5,7 +5,10 @@ Endpoints
   GET  /schema   input schema (names, types, ranges, allowed categories)
   GET  /report   training metrics and top features
   GET/POST /cost-analysis  cost-sensitive decision threshold and estimated savings
-  POST /predict  JSON object with all raw features -> prediction, probability, risk level, action recommendation
+  POST /predict  JSON object with the raw features -> prediction, probability, risk level and
+                 Rashomon-robust retention actions (robustness across 200 plausible models)
+  GET  /actions  catalogue of HR interventions and their default costs
+  POST /plan     NOVELTY: risk-averse retention budget plan (robust vs naive) for a cohort of employees
 """
 from __future__ import annotations
 
@@ -24,7 +27,8 @@ from cost_analysis import (
     DEFAULT_REPLACEMENT_COST,
     analyze_costs,
 )
-from recommendations import get_recommendations
+import robust_planner
+from robust_planner import RobustEnsemble, plan_both, robust_recommendations
 
 BASE = Path(__file__).resolve().parent
 BUNDLE = joblib.load(BASE / "models" / "model_bundle.joblib")
@@ -36,12 +40,19 @@ REFERENCE = BUNDLE["reference"]
 DECISION_THRESHOLD = BUNDLE["decision_threshold"]
 COST_SUMMARY = BUNDLE["cost_analysis"]
 REPORT_PATH = BASE.parent / "docs" / "model_report.json"
+ENSEMBLE = RobustEnsemble.from_bundle(BUNDLE)
+COHORT = BUNDLE["cohort"]
 
 LOW, HIGH = BUNDLE.get("risk_bands", {}).get("low", 0.35), BUNDLE.get("risk_bands", {}).get("high", 0.60)  # risk bands on P(leave)
 DISCLAIMER = "Educational prototype. Use as decision support, never as the sole basis for HR decisions."
 
 app = Flask(__name__)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+
+def fill_defaults(data: dict) -> dict:
+    """Constant / ID columns (EmployeeCount, Over18, StandardHours, EmployeeNumber) may be omitted."""
+    return {**{n: s["default"] for n, s in SCHEMA.items() if "default" in s and n not in data}, **data}
 
 
 def validate(data: dict) -> list[str]:
@@ -135,6 +146,7 @@ def predict():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify(error="Expected a JSON object"), 400
+    data = fill_defaults(data)
     missing = [f for f in FEATURES if f not in data]
     extra = [f for f in data if f not in FEATURES]
     if missing or extra:
@@ -151,7 +163,7 @@ def predict():
         current_risk = risk_level(prob)
         # Offer changes only when the existing prediction is not Low risk.
         recommendations = (
-            get_recommendations(MODEL, {feature: data[feature] for feature in FEATURES})
+            robust_recommendations(ENSEMBLE, {f: data[f] for f in FEATURES}, risk_level)
             if current_risk in ("Medium", "High") else []
         )
         result = {
@@ -178,6 +190,62 @@ def predict():
     except Exception:  # noqa: BLE001
         app.logger.exception("Prediction failed")
         return jsonify(error="Prediction processing failed"), 500
+
+
+@app.get("/actions")
+def actions():
+    return jsonify(actions=robust_planner.ACTIONS, budget_unit=robust_planner.BUDGET_UNIT,
+                   min_robustness=robust_planner.DEFAULT_MIN_ROBUSTNESS, models=int(ENSEMBLE.W.shape[0]),
+                   default_budget=robust_planner.DEFAULT_BUDGET, cohort_size=len(COHORT))
+
+
+def _number(data, name, default, lo, hi):
+    value = data.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not lo <= value <= hi:
+        raise ValueError(f"{name} must be a number between {lo} and {hi}")
+    return float(value)
+
+
+@app.post("/plan")
+def plan():
+    """Risk-averse retention budget plan. Body (all optional):
+    {"budget": 60000, "replacement_cost": 15000, "min_robustness": 0.9,
+     "action_costs": {"no_overtime": 4000, ...}, "employees": [ {raw features}, ... ]}"""
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return jsonify(error="Expected a JSON object"), 400
+    unknown = set(data) - {"budget", "replacement_cost", "min_robustness", "action_costs", "employees"}
+    if unknown:
+        return jsonify(error="Unknown fields", fields=sorted(unknown)), 400
+    try:
+        budget = _number(data, "budget", robust_planner.DEFAULT_BUDGET, 0, robust_planner.MAX_BUDGET)
+        replacement = _number(data, "replacement_cost", robust_planner.DEFAULT_REPLACEMENT_COST, 0, 1_000_000)
+        min_rob = _number(data, "min_robustness", robust_planner.DEFAULT_MIN_ROBUSTNESS, 0.5, 1)
+        costs = data.get("action_costs", {})
+        if not isinstance(costs, dict) or set(costs) - set(robust_planner.ACTION_IDS):
+            raise ValueError(f"action_costs keys must be among {robust_planner.ACTION_IDS}")
+        costs = {k: _number(costs, k, 0, 0, 1_000_000) for k in costs}
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    employees = data.get("employees", COHORT)
+    if not isinstance(employees, list) or not 0 < len(employees) <= robust_planner.MAX_EMPLOYEES:
+        return jsonify(error=f"employees must be a list of 1 to {robust_planner.MAX_EMPLOYEES} records"), 400
+    rows, problems = [], []
+    for i, e in enumerate(employees):
+        if not isinstance(e, dict):
+            problems.append(f"row {i + 1}: expected an object")
+            continue
+        e = fill_defaults({k: v for k, v in e.items() if k in SCHEMA})
+        missing = [f for f in FEATURES if f not in e]
+        errs = ([f"missing {', '.join(missing)}"] if missing else validate(e))
+        problems += [f"row {i + 1}: {p}" for p in errs[:3]]
+        rows.append(e)
+    if problems:
+        return jsonify(error="Invalid employees", details=problems[:20]), 400
+    result = plan_both(ENSEMBLE, rows, budget, replacement, costs, min_rob)
+    return jsonify(result)
 
 
 if __name__ == "__main__":

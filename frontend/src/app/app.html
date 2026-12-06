@@ -1,199 +1,61 @@
-<a class="skip" href="#predict">Skip to predictor</a>
-
-<header class="topbar" [class.scrolled]="scrolled()">
-  <div class="topbar-inner">
-    <a class="brand" href="#overview" (click)="go('overview', $event)">
-      <span class="logo" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M4 22 L11 14 L17 19 L28 7" /><circle cx="28" cy="7" r="2.6" /></svg></span>
-      <span>Attrition<b>Risk</b> Console</span>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell" [class.menu-open]="menuOpen()">
+  <aside class="sidebar" aria-label="Main navigation">
+    <a class="brand" routerLink="/">
+      <span class="logo" aria-hidden="true">
+        <svg viewBox="0 0 32 32"><defs><linearGradient id="lg" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#6366F1" /><stop offset="1" stop-color="#EC4899" /></linearGradient></defs>
+          <rect width="32" height="32" rx="9" fill="url(#lg)" /><path d="M9 21c3-7 6-10 14-11M18 9l5 1-1 5" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </span>
+      <span><strong>RetainIQ</strong><small>HR retention console</small></span>
     </a>
-    <nav class="nav" [class.open]="menuOpen()" aria-label="Sections">
-      @for (n of nav; track n.id) {
-        <a [href]="'#' + n.id" [class.active]="active() === n.id" (click)="go(n.id, $event)" [attr.aria-current]="active() === n.id ? 'true' : null">
-          {{ n.label }}@if (n.id === 'novelty') { <span class="nav-dot" aria-hidden="true"></span> }
+    <nav>
+      @for (n of nav; track n.path) {
+        <a class="nav-item" [routerLink]="n.path" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: n.exact }">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="n.icon" /></svg>
+          <span>{{ n.label }}</span>
+          @if (n.badge) { <em class="nav-badge">{{ n.badge }}</em> }
         </a>
       }
     </nav>
-    <div class="top-actions">
-      <button type="button" class="engine" [attr.data-mode]="mode()" (click)="switchEngine()"
-              [title]="mode() === 'api' ? 'Using local Flask API — click to use in-browser engine' : mode() === 'browser' ? 'Using in-browser engine' : 'Detecting engine'">
-        <span class="pulse"></span>
-        @switch (mode()) { @case ('api') { Flask API } @case ('browser') { In-browser } @case ('detecting') { Connecting… } @default { Offline } }
+    <div class="side-card">
+      <span class="eyebrow">Workforce</span>
+      <strong>{{ state.summary().n }} employees</strong>
+      <span class="muted small">{{ state.isDemo() ? 'Demo data · IBM HR' : state.workforceName() }}</span>
+      <a class="link small" routerLink="/team">Upload your team →</a>
+    </div>
+    <p class="side-foot muted small">Decision support only. Never the sole basis for HR decisions.</p>
+  </aside>
+
+  <div class="main-col">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" type="button" (click)="menuOpen.set(!menuOpen())" [attr.aria-expanded]="menuOpen()" aria-label="Open menu">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
       </button>
-      <button type="button" class="icon-btn" (click)="toggleTheme()" [attr.aria-label]="'Switch to ' + (theme() === 'dark' ? 'light' : 'dark') + ' theme'">
-        @if (theme() === 'dark') { ☀ } @else { ☾ }
-      </button>
-      <button type="button" class="icon-btn menu" (click)="menuOpen.set(!menuOpen())" aria-label="Menu" [attr.aria-expanded]="menuOpen()">☰</button>
-    </div>
+      <h1 class="page-title">{{ title() }}</h1>
+      <div class="top-actions">
+        <button type="button" class="engine-chip" [attr.data-mode]="mode()" (click)="switchEngine()"
+                [title]="mode() === 'api' ? 'Using the Flask API. Click to use the in-browser engine.' : 'Using the in-browser engine.'">
+          <span class="pulse"></span>
+          @switch (mode()) {
+            @case ('api') { Live API }
+            @case ('browser') { In-browser AI }
+            @case ('detecting') { Connecting… }
+            @default { Engine offline }
+          }
+        </button>
+        <button class="icon-btn" type="button" (click)="toggleTheme()" [attr.aria-label]="theme() === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'">
+          @if (theme() === 'dark') { <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg> }
+          @else { <svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z" /></svg> }
+        </button>
+      </div>
+    </header>
+    <main id="main" class="content">
+      <router-outlet />
+    </main>
+    <footer class="footer muted small">
+      RetainIQ · reproduction and extension of Pratama, Fatchan &amp; Hadikristanto (2024), IJARSS 2(6) ·
+      <a class="link" href="https://github.com/231998-Laiba/employee_attrition_prediction_performance" target="_blank" rel="noopener">GitHub</a>
+    </footer>
   </div>
-</header>
-
-<main>
-  <!-- ============ HERO / OVERVIEW ============ -->
-  <section id="overview" class="hero">
-    <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
-    <div class="wrap hero-inner">
-      <div class="hero-copy">
-        <span class="kicker">ML research reproduction · Flask · Angular · CI/CD</span>
-        <h1>Predict who might leave — <span class="grad">and what would help them stay.</span></h1>
-        <p class="hero-lede">
-          A leakage-free reproduction of Pratama et al. (2024) on the IBM HR dataset, extended with prescriptive retention actions,
-          cost-sensitive decisions and a department risk portfolio. Every number on this page is generated by the training pipeline.
-        </p>
-        <div class="hero-cta">
-          <a class="btn primary lg" href="#predict" (click)="go('predict', $event)">Try the predictor →</a>
-          <a class="btn glass lg" href="#research" (click)="go('research', $event)">See the research</a>
-        </div>
-      </div>
-      @if (report(); as r) {
-        <div class="hero-stats" reveal>
-          <div class="stat"><span class="stat-val" [countUp]="champ()!.accuracy" [percent]="true" [decimals]="1" suffix="%"></span><span class="stat-label">Test accuracy</span></div>
-          <div class="stat"><span class="stat-val" [countUp]="champ()!.roc_auc" [decimals]="3"></span><span class="stat-label">Test ROC-AUC</span></div>
-          <div class="stat"><span class="stat-val" [countUp]="nested()?.['accuracy']?.mean ?? 0" [percent]="true" [decimals]="1" suffix="%"></span><span class="stat-label">Nested-CV accuracy</span></div>
-          <div class="stat"><span class="stat-val" [countUp]="r.dataset.rows"></span><span class="stat-label">Employees</span></div>
-          <div class="stat wide"><span class="stat-label">Champion</span><span class="stat-name">{{ r.champion }}</span>
-            <span class="stat-label">{{ r.dataset.model_features }} model features · {{ r.dataset.engineered_features.length }} engineered</span></div>
-        </div>
-      }
-    </div>
-  </section>
-
-  @if (reportError()) {
-    <div class="wrap"><p class="alert">Could not load model-report.json. Run <code>python ml/train.py</code>.</p></div>
-  }
-
-  @if (report(); as r) {
-    @if (eda(); as e) {
-      <section class="wrap section" aria-labelledby="insights-title">
-        <div class="section-head" reveal>
-          <span class="eyebrow">Data insights</span>
-          <h2 id="insights-title">What the data says about attrition</h2>
-          <p class="muted">{{ r.dataset.rows }} employees, {{ r.dataset.left }} left ({{ pct(r.dataset.attrition_rate) }}). Bars show the share who left in each group;
-            <span class="t-bad">red</span> is well above the average, <span class="t-good">green</span> well below.</p>
-        </div>
-        <div class="bento">
-          <article class="card" reveal>
-            <h4>Who left?</h4>
-            <ui-donut [segments]="[{ label: 'Stayed', value: r.dataset.stayed, color: '#10B981' }, { label: 'Left', value: r.dataset.left, color: '#F43F5E' }]"
-                      [center]="pct(r.dataset.attrition_rate, 1)" caption="attrition" ariaLabel="Attrition share" />
-          </article>
-          <article class="card" reveal><h4>Overtime</h4><ui-bar-list [items]="e.overtime" [max]="0.5" /><h4 class="mt">Business travel</h4><ui-bar-list [items]="e.travel" [max]="0.5" /></article>
-          <article class="card" reveal><h4>Marital status</h4><ui-bar-list [items]="e.marital" [max]="0.5" /><h4 class="mt">Age category <small class="pill">engineered</small></h4><ui-bar-list [items]="e.age" [max]="0.5" /></article>
-          <article class="card span-2" reveal><h4>Job role</h4><ui-bar-list [items]="e.role" [max]="0.5" [compact]="true" /></article>
-          <article class="card" reveal><h4>Salary category <small class="pill">engineered</small></h4><ui-bar-list [items]="e.salary" [max]="0.5" /><h4 class="mt">Department</h4><ui-bar-list [items]="e.department" [max]="0.5" /></article>
-          <article class="card span-2" reveal>
-            <h4>Monthly income distribution — leavers earn less</h4>
-            <ui-grouped-bars [categories]="e.income.categories" [series]="e.income.series" [maxV]="e.income.max" [showValues]="false" ariaLabel="Income distribution" />
-          </article>
-          <article class="card" reveal><h4>Work-life balance</h4><ui-bar-list [items]="e.wlb" [max]="0.5" /></article>
-        </div>
-      </section>
-    }
-  }
-
-  <!-- ============ PREDICT ============ -->
-  <section id="predict" class="section band">
-    <div class="wrap">
-      <div class="section-head" reveal>
-        <span class="eyebrow">Live model</span>
-        <h2>Attrition risk predictor</h2>
-        <p class="muted">
-          @if (mode() === 'api') { Connected to the local Flask API (<code>/api/predict</code> → <code>127.0.0.1:5000</code>). }
-          @else if (mode() === 'browser') { Running the exported scikit-learn pipeline in your browser — numerically identical to the Flask API (verified by automated parity tests). }
-          @else { Connecting to a prediction engine… }
-        </p>
-      </div>
-      <app-predict [report]="report()" />
-    </div>
-  </section>
-
-  @if (report(); as r) {
-    <!-- ============ RESEARCH ============ -->
-    <section id="research" class="wrap section">
-      <div class="section-head" reveal>
-        <span class="eyebrow">Research</span>
-        <h2>Paper reproduction &amp; model evaluation</h2>
-        <p class="muted">{{ r.paper.citation }} <a [href]="r.paper.doi" target="_blank" rel="noopener">DOI ↗</a></p>
-      </div>
-      <app-research [report]="r" />
-    </section>
-
-    <!-- ============ NOVELTY ============ -->
-    <section id="novelty" class="section band novelty-band">
-      <div class="wrap">
-        <div class="section-head" reveal>
-          <span class="eyebrow">Our contribution</span>
-          <h2>Beyond the paper: from prediction to decision</h2>
-          <p class="muted">The paper stops at “who will leave”. This project adds what to do about it, when it is worth acting, and how trustworthy the evidence is.</p>
-        </div>
-        <app-novelty [report]="r" />
-      </div>
-    </section>
-
-    <!-- ============ METHOD / MODEL CARD ============ -->
-    <section id="method" class="wrap section">
-      <div class="section-head" reveal>
-        <span class="eyebrow">Method &amp; model card</span>
-        <h2>How it works</h2>
-      </div>
-      <ol class="pipeline" reveal>
-        <li><b>1</b><span>Data</span><small>IBM HR, {{ r.dataset.rows }} rows, 4 constant/ID columns dropped</small></li>
-        <li><b>2</b><span>Feature engineering</span><small>merge + 6 paper features, fitted on train only</small></li>
-        <li><b>3</b><span>Clean &amp; encode</span><small>median / mode imputation, one-hot, StandardScaler</small></li>
-        <li><b>4</b><span>80 / 20 split</span><small>stratified, seed 42, test untouched</small></li>
-        <li><b>5</b><span>Tune &amp; select</span><small>5-fold grid search, one-SE rule, nested CV</small></li>
-        <li><b>6</b><span>Decide</span><small>cost-sensitive threshold + recommendations</small></li>
-        <li><b>7</b><span>Serve</span><small>Flask API · in-browser engine · GitHub Pages</small></li>
-      </ol>
-      <div class="grid-2">
-        <article class="card" reveal>
-          <h4>Paper-engineered features</h4>
-          <table class="data compact">
-            <tbody>
-              <tr><td><code>Education_EducationField</code></td><td>Education level merged with field, e.g. “3_Medical”</td></tr>
-              <tr><td><code>Avg_Age_in_Department</code></td><td>Mean training age of the employee's department</td></tr>
-              <tr><td><code>Age_Category</code></td><td>Young &lt; 30 ≤ Middle-aged &lt; 45 ≤ Old</td></tr>
-              <tr><td><code>Tenure_Ratio</code></td><td>YearsAtCompany ÷ TotalWorkingYears</td></tr>
-              <tr><td><code>Experience_Per_Year</code></td><td>TotalWorkingYears ÷ Age</td></tr>
-              <tr><td><code>Salary_Category</code></td><td>Low / Medium / High by training tertiles of income</td></tr>
-              <tr><td><code>HourlyRate_Efficiency</code></td><td>DailyRate ÷ HourlyRate (implied paid hours/day)</td></tr>
-            </tbody>
-          </table>
-          <p class="muted small">Implemented as a fitted sklearn transformer inside the saved pipeline, so the API and the browser accept the 30 raw form values.</p>
-        </article>
-        <article class="card" reveal>
-          <h4>Limitations &amp; responsible use</h4>
-          <ul class="ticks">
-            <li>Single, synthetic-style public dataset; {{ r.dataset.left }} leavers limits minority-class precision.</li>
-            <li>Correlations, not causes: recommendations are model what-ifs, not guaranteed outcomes.</li>
-            <li>Protected attributes (age, gender, marital status) are inputs; a fairness audit is required before real use. They are never recommended for change.</li>
-            <li>Decision support only — never the sole basis for HR decisions; discuss support with the employee.</li>
-            <li>Cost figures are illustrative defaults ($15k replacement, $1.5k intervention).</li>
-          </ul>
-          <p class="muted small">Trained {{ r.trained_at }} · model v{{ r.model_version }} ·
-            @for (l of r.library_versions | keyvalue; track l.key) { {{ l.key }} {{ l.value }} · } </p>
-        </article>
-      </div>
-      <article class="card arch" reveal>
-        <h4>Deployment architecture (lab manual stages 4–14)</h4>
-        <div class="arch-flow">
-          <div class="node">Angular 21 SPA<small>localhost:4200</small></div><span class="arrow">/api →</span>
-          <div class="node">Dev proxy<small>proxy.conf.json</small></div><span class="arrow">→</span>
-          <div class="node accent">Flask REST API<small>/health /schema /report /predict /cost-analysis</small></div><span class="arrow">→</span>
-          <div class="node">sklearn Pipeline<small>model_bundle.joblib</small></div>
-        </div>
-        <div class="arch-flow">
-          <div class="node">git push</div><span class="arrow">→</span>
-          <div class="node">GitHub Actions<small>pytest · retrain · vitest · ng build</small></div><span class="arrow">→</span>
-          <div class="node accent">GitHub Pages<small>static SPA + in-browser engine</small></div>
-        </div>
-      </article>
-    </section>
-  }
-</main>
-
-<footer class="footer">
-  <div class="wrap">
-    <span>231998 · Attrition Risk Console · Angular, Flask &amp; scikit-learn</span>
-    <span class="muted">Educational prototype — decision support only.</span>
-  </div>
-</footer>
+  <button class="scrim" type="button" aria-label="Close menu" (click)="menuOpen.set(false)"></button>
+</div>

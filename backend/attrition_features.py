@@ -68,3 +68,37 @@ class PaperFeatureEngineer(BaseEstimator, TransformerMixin):
     def get_feature_names_out(self, input_features=None):
         base = list(input_features if input_features is not None else self.feature_names_in_)
         return np.asarray(base + ENGINEERED, dtype=object)
+
+
+ID_COLUMNS = ("EmployeeNumber",)
+
+
+class PaperColumnCleaner(BaseEstimator, TransformerMixin):
+    """Paper cleaning step: drop columns that are constant in the TRAINING data, plus the ID column.
+
+    The model therefore accepts all 34 raw IBM HR inputs (35 columns minus the target), while
+    EmployeeCount, Over18 and StandardHours (constant) and EmployeeNumber (identifier) carry no signal.
+    """
+
+    def __init__(self, id_columns=ID_COLUMNS, columns=None):
+        self.id_columns = id_columns
+        self.columns = columns  # fixed list to drop (used for per-department subsets); None = learn from data
+
+    def fit(self, X: pd.DataFrame, y=None):
+        X = pd.DataFrame(X)
+        if self.columns is not None:
+            self.dropped_columns_ = list(self.columns)
+            self.feature_names_in_ = np.asarray(X.columns, dtype=object)
+            return self
+        constant = [c for c in X.columns if X[c].nunique(dropna=False) <= 1]
+        self.dropped_columns_ = constant + [c for c in self.id_columns if c in X.columns and c not in constant]
+        self.feature_names_in_ = np.asarray(X.columns, dtype=object)
+        return self
+
+    def transform(self, X: pd.DataFrame) -> pd.DataFrame:
+        X = pd.DataFrame(X)
+        return X.drop(columns=[c for c in self.dropped_columns_ if c in X.columns])
+
+    def get_feature_names_out(self, input_features=None):
+        base = list(input_features if input_features is not None else self.feature_names_in_)
+        return np.asarray([c for c in base if c not in self.dropped_columns_], dtype=object)

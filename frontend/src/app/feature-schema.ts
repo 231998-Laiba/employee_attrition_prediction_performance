@@ -4,6 +4,7 @@ export type Feature = {
   name: string; label: string; group: string; unit: string;
   kind: 'number' | 'category' | 'ordinal'; required: boolean;
   options?: Option[]; min?: number; max?: number;
+  default?: string | number; removed?: boolean; note?: string;
 };
 
 export const FEATURES: Feature[] = [
@@ -144,6 +145,36 @@ export const FEATURES: Feature[] = [
       }
     ],
     "required": true
+  },
+  {
+    "name": "EmployeeCount",
+    "label": "Employee count",
+    "group": "Employee record",
+    "unit": "",
+    "kind": "ordinal",
+    "options": [
+      {
+        "value": 1,
+        "label": "1"
+      }
+    ],
+    "required": false,
+    "default": 1,
+    "removed": true,
+    "note": "Constant in the dataset - removed by the paper's cleaning step"
+  },
+  {
+    "name": "EmployeeNumber",
+    "label": "Employee number (ID)",
+    "group": "Employee record",
+    "unit": "ID",
+    "kind": "number",
+    "min": 0,
+    "max": 20680,
+    "required": false,
+    "default": 0,
+    "removed": true,
+    "note": "Identifier - kept for HR records, never used by the model"
   },
   {
     "name": "EnvironmentSatisfaction",
@@ -360,6 +391,23 @@ export const FEATURES: Feature[] = [
     "required": true
   },
   {
+    "name": "Over18",
+    "label": "Over 18",
+    "group": "Employee record",
+    "unit": "",
+    "kind": "category",
+    "options": [
+      {
+        "value": "Y",
+        "label": "Y"
+      }
+    ],
+    "required": false,
+    "default": "Y",
+    "removed": true,
+    "note": "Constant in the dataset - removed by the paper's cleaning step"
+  },
+  {
     "name": "OverTime",
     "label": "Works overtime",
     "group": "Work environment",
@@ -430,6 +478,23 @@ export const FEATURES: Feature[] = [
       }
     ],
     "required": true
+  },
+  {
+    "name": "StandardHours",
+    "label": "Standard hours",
+    "group": "Employee record",
+    "unit": "hours / 2 weeks",
+    "kind": "ordinal",
+    "options": [
+      {
+        "value": 80,
+        "label": "80"
+      }
+    ],
+    "required": false,
+    "default": 80,
+    "removed": true,
+    "note": "Constant in the dataset - removed by the paper's cleaning step"
   },
   {
     "name": "StockOptionLevel",
@@ -538,6 +603,8 @@ export const SAMPLES: Record<string, Record<string, string | number>> = {
     "DistanceFromHome": 2,
     "Education": 2,
     "EducationField": "Medical",
+    "EmployeeCount": 1,
+    "EmployeeNumber": 1804,
     "EnvironmentSatisfaction": 2,
     "Gender": "Male",
     "HourlyRate": 90,
@@ -549,10 +616,12 @@ export const SAMPLES: Record<string, Record<string, string | number>> = {
     "MonthlyIncome": 5762,
     "MonthlyRate": 24442,
     "NumCompaniesWorked": 2,
+    "Over18": "Y",
     "OverTime": "No",
     "PercentSalaryHike": 14,
     "PerformanceRating": 3,
     "RelationshipSatisfaction": 3,
+    "StandardHours": 80,
     "StockOptionLevel": 1,
     "TotalWorkingYears": 15,
     "TrainingTimesLastYear": 6,
@@ -570,6 +639,8 @@ export const SAMPLES: Record<string, Record<string, string | number>> = {
     "DistanceFromHome": 3,
     "Education": 2,
     "EducationField": "Marketing",
+    "EmployeeCount": 1,
+    "EmployeeNumber": 47,
     "EnvironmentSatisfaction": 1,
     "Gender": "Male",
     "HourlyRate": 86,
@@ -581,10 +652,12 @@ export const SAMPLES: Record<string, Record<string, string | number>> = {
     "MonthlyIncome": 2683,
     "MonthlyRate": 3810,
     "NumCompaniesWorked": 1,
+    "Over18": "Y",
     "OverTime": "Yes",
     "PercentSalaryHike": 14,
     "PerformanceRating": 3,
     "RelationshipSatisfaction": 3,
+    "StandardHours": 80,
     "StockOptionLevel": 0,
     "TotalWorkingYears": 3,
     "TrainingTimesLastYear": 2,
@@ -602,6 +675,8 @@ export const SAMPLES: Record<string, Record<string, string | number>> = {
     "DistanceFromHome": 24,
     "Education": 1,
     "EducationField": "Life Sciences",
+    "EmployeeCount": 1,
+    "EmployeeNumber": 1273,
     "EnvironmentSatisfaction": 3,
     "Gender": "Male",
     "HourlyRate": 73,
@@ -613,10 +688,12 @@ export const SAMPLES: Record<string, Record<string, string | number>> = {
     "MonthlyIncome": 1118,
     "MonthlyRate": 8040,
     "NumCompaniesWorked": 1,
+    "Over18": "Y",
     "OverTime": "Yes",
     "PercentSalaryHike": 14,
     "PerformanceRating": 3,
     "RelationshipSatisfaction": 4,
+    "StandardHours": 80,
     "StockOptionLevel": 0,
     "TotalWorkingYears": 1,
     "TrainingTimesLastYear": 4,

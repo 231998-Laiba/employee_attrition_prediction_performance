@@ -20,12 +20,12 @@ def client():
 def test_health(client):
     r = client.get("/health")
     assert r.status_code == 200
-    assert r.get_json()["features"] == len(FEATURES) == 30
+    assert r.get_json()["features"] == len(FEATURES) == 34
 
 
 def test_schema_endpoint(client):
     r = client.get("/schema")
-    assert r.status_code == 200 and len(r.get_json()["features"]) == 30
+    assert r.status_code == 200 and len(r.get_json()["features"]) == 34
 
 
 def test_predict_valid(client):

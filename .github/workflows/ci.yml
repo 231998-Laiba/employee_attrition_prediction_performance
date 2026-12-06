@@ -22,11 +22,13 @@ jobs:
       # The model bundle and sample payload are committed, so the FULL API test-suite runs here.
       - name: API and structure tests
         run: python -m pytest -q backend/tests
-      - name: Training pipeline reproduces end-to-end (paper replication, leakage audit, tuning, nested CV)
+      - name: Training pipeline reproduces end-to-end (paper replication, leakage audit, protocol search, tuning, nested CV, 200 plausible models)
         run: python ml/train.py
         timeout-minutes: 45
       - name: Tests still pass on the freshly trained bundle
         run: python -m pytest -q backend/tests
+      - name: Publish results (paper protocol search + novelty) to the run summary
+        run: python ml/ci_summary.py
       - uses: actions/upload-artifact@v4
         with:
           name: model-report-and-charts

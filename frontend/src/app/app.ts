@@ -1,86 +1,45 @@
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
-import { KeyValuePipe } from '@angular/common';
-import { ModelReport, PredictionService } from './prediction.service';
-import { PredictSection } from './sections/predict';
-import { ResearchSection } from './sections/research';
-import { NoveltySection } from './sections/novelty';
-import { BarList, Donut, GroupedBars } from './ui/charts';
-import { CountUp, Reveal } from './ui/directives';
+import { Component, OnInit, inject, signal } from '@angular/core';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { filter } from 'rxjs';
+import { PredictionService } from './prediction.service';
+import { AppState } from './state';
 
 type Theme = 'light' | 'dark';
 
 @Component({
   selector: 'app-root',
-  imports: [KeyValuePipe, PredictSection, ResearchSection, NoveltySection, BarList, Donut, GroupedBars, CountUp, Reveal],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive],
   templateUrl: './app.html',
   styleUrl: './app.css',
 })
-export class App implements OnInit, OnDestroy {
+export class App implements OnInit {
   private api = inject(PredictionService);
+  private router = inject(Router);
+  readonly state = inject(AppState);
   readonly mode = this.api.mode;
   readonly isLocalHost = this.api.isLocalHost;
   readonly nav = [
-    { id: 'overview', label: 'Overview' }, { id: 'predict', label: 'Predict' }, { id: 'research', label: 'Research' },
-    { id: 'novelty', label: 'Novelty' }, { id: 'method', label: 'Method' },
+    { path: '/', label: 'Dashboard', icon: 'M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10', exact: true },
+    { path: '/employee', label: 'Employee risk check', icon: 'M12 12a4 4 0 100-8 4 4 0 000 8zm-7 9a7 7 0 0114 0', exact: false },
+    { path: '/team', label: 'Team risk scan', icon: 'M9 11a3 3 0 100-6 3 3 0 000 6zm8 0a3 3 0 100-6 3 3 0 000 6zM3 20a6 6 0 0112 0m2 0a6 6 0 00-3-5.2', exact: false },
+    { path: '/planner', label: 'Retention planner', icon: 'M4 19h16M7 16V9m5 7V5m5 11v-4', exact: false, badge: 'Unique' },
+    { path: '/insights', label: 'Model & research', icon: 'M4 4h16v12H4zM8 20h8M12 16v4', exact: false },
   ];
-
-  report = signal<ModelReport | null>(null);
-  reportError = signal(false);
-  active = signal('overview');
   theme = signal<Theme>('light');
   menuOpen = signal(false);
-  scrolled = signal(false);
-  private io?: IntersectionObserver;
-  private onScroll = () => this.scrolled.set(window.scrollY > 24);
-
-  champ = computed(() => { const r = this.report(); return r ? r.models[r.champion] : null; });
-  nested = computed(() => { const r = this.report(); return r ? (r.nested_cv[r.champion] ?? Object.values(r.nested_cv)[0]) : null; });
-
-  eda = computed(() => {
-    const r = this.report();
-    if (!r) return null;
-    const bars = (key: string, map: (v: string | number) => string = v => String(v)) =>
-      [...r.eda[key]].sort((a, b) => b.rate - a.rate).map(x => ({
-        label: map(x.value), value: x.rate, display: `${(x.rate * 100).toFixed(1)}%`, note: `${x.left} of ${x.n} left`,
-        color: x.rate > r.dataset.attrition_rate * 1.3 ? 'var(--bad)' : x.rate < r.dataset.attrition_rate * 0.7 ? 'var(--good)' : 'var(--accent)',
-      }));
-    const h = r.eda.income_hist;
-    const share = (arr: number[]) => { const s = arr.reduce((a, b) => a + b, 0) || 1; return arr.map(v => v / s); };
-    return {
-      overtime: bars('OverTime', v => (v === 'Yes' ? 'Works overtime' : 'No overtime')),
-      department: bars('Department'),
-      marital: bars('MaritalStatus'),
-      role: bars('JobRole').slice(0, 9),
-      age: bars('Age_Category'),
-      salary: bars('Salary_Category', v => `${v} salary`),
-      travel: bars('BusinessTravel', v => String(v).replace('_', ' ')),
-      wlb: bars('WorkLifeBalance', v => ['', 'Bad', 'Good', 'Better', 'Best'][Number(v)] + ' WLB'),
-      income: {
-        categories: h.edges.slice(0, -1).map((e, i) => (i % 2 === 0 ? `$${Math.round(e / 1000)}k` : '')),
-        series: [{ name: 'Left (share)', color: '#F43F5E', values: share(h.left) }, { name: 'Stayed (share)', color: '#10B981', values: share(h.stayed) }],
-        max: Math.max(...share(h.left), ...share(h.stayed)) * 1.1,
-      },
-    };
-  });
+  title = signal('Dashboard');
 
   ngOnInit() {
     let saved: Theme | null = null;
     try { saved = localStorage.getItem('theme') as Theme | null; } catch { /* storage unavailable */ }
     this.applyTheme(saved ?? (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
     this.api.init();
-    this.api.report().subscribe({ next: r => this.report.set(r), error: () => this.reportError.set(true) });
-    window.addEventListener('scroll', this.onScroll, { passive: true });
-    setTimeout(() => this.observeSections(), 300);
-  }
-
-  ngOnDestroy() { this.io?.disconnect(); window.removeEventListener('scroll', this.onScroll); }
-
-  private observeSections() {
-    if (typeof IntersectionObserver === 'undefined') return;
-    this.io = new IntersectionObserver(entries => {
-      for (const e of entries) if (e.isIntersecting) this.active.set(e.target.id);
-    }, { rootMargin: '-45% 0px -50% 0px' });
-    for (const n of this.nav) { const el = document.getElementById(n.id); if (el) this.io.observe(el); }
+    this.state.init();
+    this.router.events.pipe(filter(e => e instanceof NavigationEnd)).subscribe(() => {
+      this.menuOpen.set(false);
+      const path = this.router.url.split('?')[0];
+      this.title.set(this.nav.find(n => n.path === path)?.label ?? 'Dashboard');
+    });
   }
 
   toggleTheme() { this.applyTheme(this.theme() === 'dark' ? 'light' : 'dark'); }
@@ -94,12 +53,4 @@ export class App implements OnInit, OnDestroy {
     if (this.mode() === 'api' && this.api.hasBrowserModel()) this.api.setMode('browser');
     else if (this.mode() === 'browser' && this.isLocalHost) this.api.init();
   }
-
-  go(id: string, ev?: Event) {
-    ev?.preventDefault();
-    this.menuOpen.set(false);
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-
-  pct(v: number | undefined | null, d = 1) { return v === null || v === undefined ? '–' : (v * 100).toFixed(d) + '%'; }
 }

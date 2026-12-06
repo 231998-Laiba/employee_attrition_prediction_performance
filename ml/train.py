@@ -67,8 +67,9 @@ ROOT = Path(__file__).resolve().parent.parent
 BACKEND = ROOT / "backend"
 # Import backend modules by their plain names so the pickled pipeline loads inside the Flask app.
 sys.path.insert(0, str(BACKEND))
-from attrition_features import (AGE_BINS, AGE_LABELS, ENGINEERED_CATEGORICAL,  # noqa: E402
-                                ENGINEERED_NUMERIC, SALARY_LABELS, PaperFeatureEngineer)
+from attrition_features import (AGE_BINS, AGE_LABELS, ENGINEERED_CATEGORICAL, ID_COLUMNS,  # noqa: E402
+                                ENGINEERED_NUMERIC, SALARY_LABELS, PaperColumnCleaner, PaperFeatureEngineer)
+import robust_planner  # noqa: E402
 from cost_analysis import (DEFAULT_INTERVENTION_COST, DEFAULT_REPLACEMENT_COST,  # noqa: E402
                            analyze_costs, summarize_threshold_counts)
 from recommendations import ACTIONABLE_CHANGES, HIGH, LOW  # noqa: E402
@@ -80,7 +81,9 @@ CHARTS = DOCS / "charts"
 FRONT_PUBLIC = ROOT / "frontend" / "public"
 FRONT_APP = ROOT / "frontend" / "src" / "app"
 
-DROP_COLS = ["EmployeeCount", "EmployeeNumber", "Over18", "StandardHours"]  # constant columns + ID
+# All 35 columns are kept: the target + 34 inputs. The pipeline itself drops the constant columns
+# (EmployeeCount, Over18, StandardHours) and the ID (EmployeeNumber), as in the paper.
+N_BOOTSTRAP = 200
 
 # Paper, Table 1 (as published) - used only for side-by-side comparison.
 PAPER_TABLE = [
@@ -126,6 +129,10 @@ META = {
     "JobSatisfaction": ("Job satisfaction", "Satisfaction and performance", "", LEVELS4),
     "RelationshipSatisfaction": ("Relationship satisfaction", "Satisfaction and performance", "", LEVELS4),
     "PerformanceRating": ("Performance rating", "Satisfaction and performance", "", {3: "Excellent", 4: "Outstanding"}),
+    "EmployeeNumber": ("Employee number (ID)", "Employee record", "ID"),
+    "EmployeeCount": ("Employee count", "Employee record", ""),
+    "Over18": ("Over 18", "Employee record", ""),
+    "StandardHours": ("Standard hours", "Employee record", "hours / 2 weeks"),
 }
 ENGINEERED_LABELS = {
     "Education_EducationField": "Education x field",
@@ -149,25 +156,32 @@ def r4(x) -> float:
 
 
 def load_data() -> tuple[pd.DataFrame, np.ndarray]:
-    data = pd.read_csv(DATA).drop(columns=DROP_COLS)
+    data = pd.read_csv(DATA)
     y = (data.pop("Attrition") == "Yes").astype(int).to_numpy()
     return data, y
 
 
+def removed_columns(X: pd.DataFrame) -> list[str]:
+    """Columns the paper's cleaning step removes: constant columns + the ID column."""
+    return [c for c in X.columns if X[c].nunique() <= 1] + [c for c in ID_COLUMNS if c in X.columns]
+
+
 def column_lists(X: pd.DataFrame) -> tuple[list[str], list[str]]:
-    raw_cat = X.select_dtypes(include=["object", "string"]).columns.tolist()
-    raw_num = [c for c in X.columns if c not in raw_cat]
+    drop = removed_columns(X)
+    raw_cat = [c for c in X.select_dtypes(include=["object", "string"]).columns if c not in drop]
+    raw_num = [c for c in X.columns if c not in raw_cat and c not in drop]
     return raw_num + ENGINEERED_NUMERIC, raw_cat + ENGINEERED_CATEGORICAL
 
 
-def build_pipeline(model, num_cols, cat_cols) -> Pipeline:
+def build_pipeline(model, num_cols, cat_cols, drop=None) -> Pipeline:
     """Paper preprocessing: engineer -> median impute + StandardScaler | impute + one-hot -> model."""
     pre = ColumnTransformer([
         ("num", Pipeline([("impute", SimpleImputer(strategy="median")), ("scale", StandardScaler())]), num_cols),
         ("cat", Pipeline([("impute", SimpleImputer(strategy="most_frequent")),
                           ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=False))]), cat_cols),
     ])
-    return Pipeline([("engineer", PaperFeatureEngineer()), ("preprocess", pre), ("model", model)])
+    return Pipeline([("clean", PaperColumnCleaner(columns=drop)), ("engineer", PaperFeatureEngineer()), ("preprocess", pre),
+                     ("model", model)])
 
 
 def metrics_for(y_true, y_prob, threshold: float = 0.5) -> dict:
@@ -232,6 +246,17 @@ def build_schema(X: pd.DataFrame, raw_cat: list[str]) -> list[dict]:
     for col in X.columns:
         m = META[col]
         item = {"name": col, "label": m[0], "group": m[1], "unit": m[2]}
+        if X[col].nunique() <= 1:  # constant in the dataset: shown, pre-filled, removed by the pipeline
+            v = pyval(X[col].iloc[0])
+            item.update(kind="category" if col in raw_cat else "ordinal", options=[{"value": v, "label": str(v)}],
+                        required=False, default=v, removed=True, note="Constant in the dataset - removed by the paper's cleaning step")
+            schema.append(item)
+            continue
+        if col in ID_COLUMNS:
+            item.update(kind="number", min=0, max=int(X[col].max()) * 10, required=False, default=0, removed=True,
+                        note="Identifier - kept for HR records, never used by the model")
+            schema.append(item)
+            continue
         if col in raw_cat:
             item.update(kind="category", options=[{"value": v, "label": v} for v in sorted(X[col].unique())])
         elif len(m) > 3:
@@ -305,6 +330,46 @@ def main() -> None:
         print(f"  {name:20s} acc {o['accuracy']:.3f} auc {o['roc_auc']:.3f} P {o['precision_left']:.3f} R {o['recall_left']:.3f}"
               f" | dept-mean acc {leaky['models'][name]['department_mean_accuracy']:.3f}")
     print(f"  {dup_share:.0%} of 'test' rows ({dup_share_pos:.0%} of test leavers) are exact copies of training rows")
+
+    # B2. The paper reports one model per department (Table 1). Repeat the leaky protocol per department
+    # and measure which protocol lands closest to the published numbers.
+    print("\n[B2] Paper-protocol search: which protocol reproduces Table 1 most closely?")
+    per_dept = {name: [] for name in paper_models}
+    for d in sorted(X["Department"].unique()):
+        md = (X["Department"] == d).to_numpy()
+        Xd, yd = X[md].reset_index(drop=True), y[md]
+        rng_d = np.random.default_rng(SEED)
+        pd_, nd_ = np.where(yd == 1)[0], np.where(yd == 0)[0]
+        idd = np.concatenate([nd_, pd_, rng_d.choice(pd_, len(nd_) - len(pd_), replace=True)])
+        Xdo, ydo = Xd.iloc[idd].reset_index(drop=True), yd[idd]
+        a_, b_, c_, d_ = train_test_split(Xdo, ydo, test_size=0.2, stratify=ydo, random_state=SEED)
+        for name, est in paper_models.items():
+            prob = build_pipeline(clone(est), num_cols, cat_cols, drop=removed_columns(X)).fit(a_, c_).predict_proba(b_)[:, 1]
+            per_dept[name].append(per_department(b_["Department"].to_numpy(), d_, prob)[0])
+    protocols = {
+        "Correct (no leakage)": {m: replication[m]["departments"] for m in paper_models},
+        "Leaky, one global model": {m: leaky["models"][m]["departments"] for m in paper_models},
+        "Leaky, one model per department": per_dept,
+    }
+    paper_lookup = {(r["department"], r["model"]): r for r in PAPER_TABLE}
+    protocol_fit = {}
+    for proto, src in protocols.items():
+        gaps = []
+        for m, rows in src.items():
+            for row in rows:
+                ref = paper_lookup[(row["department"], m)]
+                gaps += [abs((row[k] or 0) - ref[k]) for k in ("accuracy", "auc", "precision", "recall")]
+        rf_acc = float(np.mean([r["accuracy"] for r in src["Random Forest"]]))
+        lr_acc = float(np.mean([r["accuracy"] for r in src["Logistic Regression"]]))
+        protocol_fit[proto] = {"mean_abs_gap": r4(np.mean(gaps)), "rf_department_mean_accuracy": r4(rf_acc),
+                               "lr_department_mean_accuracy": r4(lr_acc), "departments": src}
+        print(f"  {proto:34s} mean |gap| to paper {np.mean(gaps):.3f} | RF dept-mean acc {rf_acc:.3f} | LR {lr_acc:.3f}")
+    closest = min(protocol_fit, key=lambda k: protocol_fit[k]["mean_abs_gap"])
+    print(f"  Closest to the published Table 1: {closest}")
+    paper_protocol = {"protocols": protocol_fit, "closest": closest,
+                      "note": "Gap = mean absolute difference over accuracy, AUC, precision and recall for the 6 "
+                              "department x model cells of Table 1. Leaky protocols are shown only to explain the "
+                              "paper's numbers; they are not valid estimates of real performance."}
 
     # ------------------------------------------------------------------ C. optimised models
     print("\n[C] Optimised models (GridSearchCV, 5-fold stratified, training split only)")
@@ -420,6 +485,71 @@ def main() -> None:
     print(f"\n[D] Cost-sensitive threshold (training OOF): {t_opt:.2f} | held-out cost ${test_cost_opt:,} vs "
           f"${test_cost_05:,} at 0.50 vs ${cost_validation['test_cost_no_action']:,} with no action")
 
+    # ------------------------------------------------------------------ F. NOVELTY: Rashomon-robust planner
+    print(f"\n[F] Novelty: {N_BOOTSTRAP} plausible models (bootstrap refits of the champion on the training split)")
+    featurize = pipe[:-1]
+    Xt_train = np.asarray(featurize.transform(X_train), dtype=float)
+    Xt_test = np.asarray(featurize.transform(X_test), dtype=float)
+    rng_b = np.random.default_rng(SEED)
+    boot_idx = []
+    while len(boot_idx) < N_BOOTSTRAP:
+        idx_b = rng_b.integers(0, len(y_train), len(y_train))
+        if 0 < y_train[idx_b].sum() < len(idx_b):
+            boot_idx.append(idx_b)
+    from sklearn.utils.parallel import Parallel, delayed
+
+    def fit_one(idx_b):
+        return clone(pipe.named_steps["model"]).fit(Xt_train[idx_b], y_train[idx_b])
+    boot_models = Parallel(n_jobs=-1)(delayed(fit_one)(i) for i in boot_idx)
+    W = np.vstack([m_.coef_[0] for m_ in boot_models])
+    b0 = np.array([m_.intercept_[0] for m_ in boot_models])
+    boot_auc = [roc_auc_score(y_test, 1 / (1 + np.exp(-(Xt_test @ w + c)))) for w, c in zip(W, b0)]
+    robust_state = {"weights": W, "intercepts": b0, "n_models": N_BOOTSTRAP,
+                    "quantiles": [robust_planner.QUANTILE_LOW, robust_planner.QUANTILE_HIGH]}
+    ensemble = robust_planner.RobustEnsemble(pipe, W, b0, list(X.columns))
+    cohort = [{k: pyval(v) for k, v in X_test.iloc[i].items()} for i in range(len(X_test))]
+    evaluated = robust_planner.evaluate(ensemble, cohort)
+    # How often is the champion's own best action fragile across plausible models?
+    tops = []
+    for e in evaluated:
+        pos_opts = [o for o in e["options"] if o["risk_reduction"] > 0]
+        if e["probability"] >= LOW and pos_opts:
+            tops.append(max(pos_opts, key=lambda o: o["risk_reduction"]))
+    fragile_top = float(np.mean([o["robustness"] < robust_planner.DEFAULT_MIN_ROBUSTNESS for o in tops])) if tops else 0.0
+    all_opts = [o for e in evaluated for o in e["options"] if o["risk_reduction"] > 0]
+    plans = robust_planner.plan_both(ensemble, cohort)
+    for key in ("robust", "naive"):
+        pl = plans[key]
+        targeted = [r["row"] for r in pl["plan"]]
+        pl["backtest"] = {"targeted": len(targeted), "actual_leavers_targeted": int(y_test[targeted].sum()) if targeted else 0,
+                          "leaver_rate_targeted": r4(y_test[targeted].mean()) if targeted else 0.0,
+                          "cohort_leaver_rate": r4(y_test.mean())}
+    print(f"  plausible-model test AUC {min(boot_auc):.3f}-{max(boot_auc):.3f} (champion {results[champion]['roc_auc']:.3f}); "
+          f"champion's top action is fragile for {fragile_top:.0%} of at-risk employees")
+    for key in ("naive", "robust"):
+        st = plans[key]["stress_test"]
+        print(f"  {key:6s} plan: {plans[key]['employees_targeted']} employees, spend ${plans[key]['spend']:,.0f}, promised "
+              f"${plans[key]['expected_net_saving']:,.0f} | stress test CVaR5 ${plans[key]['stress_test']['cvar05']:,.0f} p05 ${st['p05']:,.0f} median ${st['median']:,.0f} "
+              f"P(loss) {st['probability_of_loss']:.1%} | leavers targeted {plans[key]['backtest']['actual_leavers_targeted']}")
+    budget_curve = []
+    for bud in (10000, 20000, 30000, 45000, 60000, 80000, 100000, 150000):
+        pb = robust_planner.plan_both(ensemble, cohort, budget=bud)
+        budget_curve.append({"budget": bud, **{k: {"spend": pb[k]["spend"], "employees": pb[k]["employees_targeted"],
+                                                   "expected": pb[k]["expected_net_saving"],
+                                                   **{m_: pb[k]["stress_test"][m_] for m_ in ("cvar05", "p05", "median", "probability_of_loss")}}
+                                               for k in ("robust", "naive")}})
+    novelty = {
+        "name": "Rashomon-Robust Retention Planner", "budget_curve": budget_curve,
+        "n_models": N_BOOTSTRAP, "plausible_model_test_auc": {"min": r4(min(boot_auc)), "max": r4(max(boot_auc)),
+                                                              "mean": r4(np.mean(boot_auc))},
+        "fragile_top_action_share": r4(fragile_top), "at_risk_employees": len(tops),
+        "pairs_evaluated": len(all_opts),
+        "fragile_pair_share": r4(np.mean([o["robustness"] < robust_planner.DEFAULT_MIN_ROBUSTNESS for o in all_opts])),
+        "default_plan": {k: ({kk: vv for kk, vv in v.items() if kk != "plan"} if isinstance(v, dict) else v)
+                         for k, v in plans.items()},
+        "actions": robust_planner.ACTIONS,
+    }
+
     # ------------------------------------------------------------------ explainability
     perm = permutation_importance(pipe, X_test, y_test, scoring="roc_auc", n_repeats=20, random_state=SEED, n_jobs=-1)
     imp = pd.Series(perm.importances_mean, index=X.columns).clip(lower=0).sort_values(ascending=False)
@@ -455,6 +585,7 @@ def main() -> None:
         "decision_threshold": t_opt, "cost_curve": cost["cost_curve"],
         "cost_analysis": {**threshold_summary, **default_costs, "cost_curve": cost["cost_curve"]},
         "risk_bands": {"low": LOW, "high": HIGH}, "trained_at": trained_at, "library_versions": lib,
+        "robust": robust_state, "cohort": cohort,
     }
     joblib.dump(bundle, BUNDLE_PATH, compress=3)
 
@@ -492,7 +623,8 @@ def main() -> None:
                     "engineered_features": list(ENGINEERED_LABELS), "left": int(y.sum()), "stayed": int(len(y) - y.sum()),
                     "attrition_rate": r4(y.mean()), "train_rows": int(len(X_train)), "test_rows": int(len(X_test)),
                     "majority_baseline_accuracy": r4(1 - y_test.mean())},
-        "replication": replication, "leakage_audit": leaky, "models": results, "nested_cv": nested,
+        "replication": replication, "leakage_audit": leaky, "paper_protocol": paper_protocol, "novelty": novelty,
+        "models": results, "nested_cv": nested,
         "bootstrap_ci": ci, "sample500": sample500,
         "cost": {"optimal_threshold": t_opt, "expected_savings_vs_no_action": cost["expected_savings_vs_no_action"],
                  **default_costs, "validation": cost_validation},
@@ -505,14 +637,14 @@ def main() -> None:
     X_test.head(1).to_csv(ROOT / "data" / "sample_inputs.csv", index=False)
 
     export_browser_model(pipe, champion, schema, reference, t_opt, threshold_summary, default_costs,
-                         model_version, X_test, test_probs)
+                         model_version, X_test, test_probs, robust_state, cohort, ensemble)
 
     if FRONT_APP.exists():
         ts = ("// AUTO-GENERATED by ml/train.py - do not edit by hand.\n"
               "export type Option = { value: string | number; label: string };\n"
               "export type Feature = {\n  name: string; label: string; group: string; unit: string;\n"
               "  kind: 'number' | 'category' | 'ordinal'; required: boolean;\n"
-              "  options?: Option[]; min?: number; max?: number;\n};\n\n"
+              "  options?: Option[]; min?: number; max?: number;\n  default?: string | number; removed?: boolean; note?: string;\n};\n\n"
               f"export const FEATURES: Feature[] = {json.dumps(schema, indent=2)};\n\n"
               f"export const SAMPLES: Record<string, Record<string, string | number>> = {json.dumps(samples, indent=2)};\n")
         (FRONT_APP / "feature-schema.ts").write_text(ts, encoding="utf-8")
@@ -522,7 +654,8 @@ def main() -> None:
           f"report, browser model and charts written.")
 
 
-def export_browser_model(pipe, name, schema, reference, threshold, threshold_summary, costs, version, X_test, test_probs):
+def export_browser_model(pipe, name, schema, reference, threshold, threshold_summary, costs, version, X_test, test_probs,
+                         robust_state, cohort, ensemble):
     """Serialise the fitted LR pipeline to plain JSON so the static site can reproduce predictions exactly."""
     model = pipe.named_steps["model"]
     if not isinstance(model, LogisticRegression):
@@ -547,6 +680,14 @@ def export_browser_model(pipe, name, schema, reference, threshold, threshold_sum
         "coef": [r4f(v) for v in model.coef_[0]], "intercept": r4f(model.intercept_[0]),
         "reference": reference, "actionable_changes": ACTIONABLE_CHANGES, "risk_bands": {"low": LOW, "high": HIGH},
         "decision_threshold": threshold, "cost_summary": {**threshold_summary, **costs},
+        "robust": {"weights": [[float(v) for v in w] for w in robust_state["weights"]],
+                   "intercepts": [float(v) for v in robust_state["intercepts"]],
+                   "actions": robust_planner.ACTIONS, "budget_unit": robust_planner.BUDGET_UNIT,
+                   "min_robustness": robust_planner.DEFAULT_MIN_ROBUSTNESS,
+                   "replacement_cost": robust_planner.DEFAULT_REPLACEMENT_COST,
+                   "default_budget": robust_planner.DEFAULT_BUDGET,
+                   "quantiles": [robust_planner.QUANTILE_LOW, robust_planner.QUANTILE_HIGH]},
+        "cohort": cohort,
     }
     (FRONT_PUBLIC / "model-browser.json").write_text(json.dumps(export), encoding="utf-8")
     fixtures = [{"input": {k: pyval(v) for k, v in X_test.iloc[i].items()}, "probability": float(test_probs[i])}
@@ -554,6 +695,16 @@ def export_browser_model(pipe, name, schema, reference, threshold, threshold_sum
     (FRONT_APP / "engine").mkdir(parents=True, exist_ok=True)
     (FRONT_APP / "engine" / "parity-fixtures.json").write_text(json.dumps(fixtures, indent=1), encoding="utf-8")
     (BACKEND / "tests" / "parity_fixtures.json").write_text(json.dumps(fixtures, indent=1), encoding="utf-8")
+    # planner parity: Python plan for a fixed cohort slice and budget, which the TypeScript engine must reproduce
+    sub = cohort[:60]
+    ref_plan = robust_planner.plan_both(ensemble, sub, budget=40000)
+    for k in ("robust", "naive"):
+        ref_plan[k]["stress_test"].pop("totals")
+    planner_fx = {"cohort_rows": 60, "budget": 40000, "plan": ref_plan,
+                  "recommendations": robust_planner.robust_recommendations(ensemble, cohort[int(np.argmax(test_probs))],
+                                                                           lambda p: "Low" if p < LOW else "Medium" if p < HIGH else "High")}
+    (FRONT_APP / "engine" / "planner-fixtures.json").write_text(json.dumps(planner_fx, indent=1, default=float), encoding="utf-8")
+    (BACKEND / "tests" / "planner_fixtures.json").write_text(json.dumps(planner_fx, indent=1, default=float), encoding="utf-8")
 
 
 def r4f(v) -> float:
@@ -574,7 +725,7 @@ def make_charts(X, y, results, probs, y_test, champion, imp, cost, replication, 
     axes[1].set(title="Attrition rate by department", xlabel="% who left")
     fig.tight_layout(); fig.savefig(CHARTS / "1_attrition_distribution.png", dpi=140); plt.close(fig)
 
-    num = X.select_dtypes(exclude=["object", "string"])
+    num = X.drop(columns=removed_columns(X)).select_dtypes(exclude=["object", "string"])
     fig, ax = plt.subplots(figsize=(11, 8.5))
     sns.heatmap(num.corr(), cmap="vlag", center=0, linewidths=0.3, ax=ax)
     ax.set_title("Correlation heatmap - numeric features"); fig.tight_layout()

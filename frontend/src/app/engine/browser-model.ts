@@ -2,15 +2,19 @@
  * In-browser inference engine.
  *
  * Re-implements the fitted scikit-learn pipeline exported by ml/train.py
- * (PaperFeatureEngineer -> median impute + StandardScaler | most-frequent impute + one-hot -> LogisticRegression)
+ * (PaperColumnCleaner -> PaperFeatureEngineer -> median impute + StandardScaler | most-frequent impute + one-hot -> LogisticRegression)
  * so that the static GitHub Pages site can return the SAME probabilities as the Flask API.
  * Parity with Python is verified by browser-model.spec.ts against fixtures written by train.py.
  */
-import type { CostAnalysisResponse, CostCurvePoint, Driver, PredictionResponse, Recommendation } from '../prediction.service';
+import type { CostAnalysisResponse, CostCurvePoint, Driver, PredictionResponse } from '../prediction.service';
+import { HrAction, robustRecommendations } from './robust-planner';
 
 export type Raw = Record<string, string | number>;
 type Option = { value: string | number; label: string };
-type SchemaItem = { name: string; label: string; kind: string; options?: Option[]; min?: number; max?: number };
+type SchemaItem = {
+  name: string; label: string; kind: string; group?: string; unit?: string; options?: Option[]; min?: number; max?: number;
+  required?: boolean; default?: string | number; removed?: boolean; note?: string;
+};
 
 export interface BrowserModel {
   format: string;
@@ -35,6 +39,11 @@ export interface BrowserModel {
   actionable_changes: Record<string, (string | number)[]>;
   risk_bands: { low: number; high: number };
   decision_threshold: number;
+  robust: {
+    weights: number[][]; intercepts: number[]; actions: HrAction[]; budget_unit: number; min_robustness: number;
+    replacement_cost: number; default_budget: number; quantiles: [number, number];
+  };
+  cohort: Raw[];
   cost_summary: {
     positive_count: number;
     threshold_counts: { threshold: number; false_negatives: number; false_positives: number }[];
@@ -104,33 +113,16 @@ export function drivers(m: BrowserModel, x: Raw, base: number, k = 5): Driver[] 
     }));
 }
 
-/** Mirror of backend/recommendations.py :: get_recommendations. */
-export function recommendations(m: BrowserModel, x: Raw, topN = 3): Recommendation[] {
-  const current = predictProba(m, x);
-  const out: (Recommendation & { _drop: number })[] = [];
-  for (const [feature, candidates] of Object.entries(m.actionable_changes)) {
-    if (!(feature in x)) continue;
-    for (const suggested of candidates) {
-      if (String(suggested) === String(x[feature])) continue;
-      const p = predictProba(m, { ...x, [feature]: suggested });
-      const drop = current - p;
-      if (drop <= 0) continue;
-      out.push({
-        feature, current_value: x[feature], suggested_value: suggested, new_probability: round(p),
-        risk_reduction: drop, new_risk_level: riskLevel(m, p), _drop: drop,
-      });
-    }
-  }
-  const seen = new Set<string>();
-  return out
-    .sort((a, b) => b._drop - a._drop)
-    .filter(r => !seen.has(r.feature) && !!seen.add(r.feature)) // strongest alternative per feature
-    .slice(0, Math.max(0, topN))
-    .map(({ _drop, ...r }) => ({ ...r, risk_reduction: round(_drop) }));
+/** Validation identical to the Flask API (returns a list of problems). */
+/** Constant / ID columns may be omitted, exactly like the API (fill_defaults). */
+export function withDefaults(m: BrowserModel, x: Raw): Raw {
+  const d: Raw = {};
+  for (const s of m.schema) if (s.default !== undefined && x[s.name] === undefined) d[s.name] = s.default;
+  return { ...d, ...x };
 }
 
-/** Validation identical to the Flask API (returns a list of problems). */
-export function validate(m: BrowserModel, x: Raw): string[] {
+export function validate(m: BrowserModel, input: Raw): string[] {
+  const x = withDefaults(m, input);
   const problems: string[] = [];
   for (const s of m.schema) {
     const v = x[s.name];
@@ -145,8 +137,9 @@ export function validate(m: BrowserModel, x: Raw): string[] {
   return problems;
 }
 
-export function predict(m: BrowserModel, x: Raw): PredictionResponse {
+export function predict(m: BrowserModel, input: Raw): PredictionResponse {
   const t0 = performance.now();
+  const x = withDefaults(m, input);
   const problems = validate(m, x);
   if (problems.length) throw new Error(problems.join('; '));
   const p = predictProba(m, x);
@@ -156,7 +149,7 @@ export function predict(m: BrowserModel, x: Raw): PredictionResponse {
     prediction: m.class_labels[label], prediction_code: label, task: 'classification',
     probability_leave: round(p), probabilities: [round(1 - p), round(p)], risk_level: level,
     action_recommended: m.decision_threshold < 1 && p >= m.decision_threshold,
-    drivers: drivers(m, x, p), recommendations: level === 'Low' ? [] : recommendations(m, x),
+    drivers: drivers(m, x, p), recommendations: level === 'Low' ? [] : robustRecommendations(m, x),
     model: m.model_name, model_version: m.model_version,
     latency_ms: Math.round((performance.now() - t0) * 10) / 10, disclaimer: DISCLAIMER, engine: 'browser',
   };

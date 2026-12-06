@@ -1,0 +1,81 @@
+@let s = state.summary();
+<div class="page-intro" reveal>
+  <div>
+    <h2>Team risk scan</h2>
+    <p class="muted">Score a whole team at once. Upload a CSV with the IBM HR columns, or explore the demo workforce. Files are processed in your browser and never uploaded.</p>
+  </div>
+</div>
+
+<div class="team-top">
+  <label class="dropzone card" [class.drag]="dragging()" (dragover)="$event.preventDefault(); dragging.set(true)" (dragleave)="dragging.set(false)" (drop)="drop($event)" reveal>
+    <input type="file" accept=".csv,text/csv" (change)="onFile($any($event.target).files?.[0])" />
+    <span class="dz-icon" aria-hidden="true">⬆</span>
+    <strong>Drop a CSV here or click to choose</strong>
+    <span class="muted small">Same column names as the IBM HR dataset · up to 2,000 employees · Attrition column optional</span>
+    <span class="dz-actions">
+      <button type="button" class="btn ghost sm" (click)="$event.preventDefault(); template()">Download template</button>
+      @if (!state.isDemo()) { <button type="button" class="btn ghost sm" (click)="$event.preventDefault(); useDemo()">Back to demo data</button> }
+    </span>
+    @for (e of uploadErrors(); track e) { <span class="alert small">{{ e }}</span> }
+  </label>
+  <div class="mini-kpis">
+    <div class="tile compact"><span class="tile-label">Employees</span><strong class="tile-val">{{ s.n }}</strong></div>
+    <div class="tile compact"><span class="tile-label">High risk</span><strong class="tile-val bad">{{ s.high }}</strong></div>
+    <div class="tile compact"><span class="tile-label">Medium risk</span><strong class="tile-val warn">{{ s.medium }}</strong></div>
+    <div class="tile compact"><span class="tile-label">Expected leavers</span><strong class="tile-val">{{ s.expectedLeavers | number: '1.0-0' }}</strong></div>
+  </div>
+</div>
+
+<article class="card" reveal>
+  <div class="table-tools">
+    <input type="search" placeholder="Search employee # or role…" [value]="query()" (input)="setFilter(() => query.set($any($event.target).value))" aria-label="Search" />
+    <select (change)="setFilter(() => dept.set($any($event.target).value))" aria-label="Department">
+      @for (d of departments(); track d) { <option [value]="d" [selected]="d === dept()">{{ d === 'All' ? 'All departments' : d }}</option> }
+    </select>
+    <div class="seg">
+      @for (b of ['All', 'High', 'Medium', 'Low']; track b) {
+        <button type="button" [class.on]="band() === b" (click)="setFilter(() => band.set(b))">{{ b }}</button>
+      }
+    </div>
+    <button type="button" class="btn ghost sm" (click)="exportScores()">Export scores</button>
+  </div>
+  <p class="muted small">{{ state.workforceName() }} · showing {{ filtered().length }} employees</p>
+  <div class="table-wrap">
+    <table class="data">
+      <thead>
+        <tr>
+          <th><button type="button" (click)="setSort('id')">Employee</button></th>
+          <th>Role</th><th>Overtime</th>
+          <th><button type="button" (click)="setSort('income')">Monthly income</button></th>
+          <th><button type="button" (click)="setSort('years')">Years</button></th>
+          <th><button type="button" (click)="setSort('probability')">Risk {{ sort() === 'probability' ? (dir() === -1 ? '↓' : '↑') : '' }}</button></th>
+          <th>Best robust action</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (e of pageRows(); track e.row) {
+          <tr>
+            <td><b>#{{ e.id }}</b></td>
+            <td>{{ e.role }}<small class="muted block">{{ shortDept(e.department) }}</small></td>
+            <td>{{ e.overtime }}</td>
+            <td>{{ money(e.income) }}</td>
+            <td>{{ e.years }}</td>
+            <td class="risk-cell"><span class="risk-meter"><span [style.width.%]="e.probability * 100" [attr.data-level]="e.level"></span></span>
+              <span class="risk-num" [attr.data-level]="e.level">{{ pct(e.probability) }}%</span></td>
+            <td>
+              @if (bestAction().get(e.row); as a) { {{ a.label }} <small class="muted">({{ pct(a.robustness) }}% agree)</small> }
+              @else { <span class="muted small">—</span> }
+            </td>
+            <td><button type="button" class="btn ghost sm" (click)="open(e)">Open</button></td>
+          </tr>
+        } @empty { <tr><td colspan="8" class="muted">No employees match.</td></tr> }
+      </tbody>
+    </table>
+  </div>
+  <div class="pager">
+    <button type="button" class="btn ghost sm" [disabled]="page() === 0" (click)="page.set(page() - 1)">← Prev</button>
+    <span class="muted small">Page {{ page() + 1 }} of {{ pages() }}</span>
+    <button type="button" class="btn ghost sm" [disabled]="page() + 1 >= pages()" (click)="page.set(page() + 1)">Next →</button>
+    <a class="btn primary sm" routerLink="/planner">Plan retention budget for this team →</a>
+  </div>
+</article>

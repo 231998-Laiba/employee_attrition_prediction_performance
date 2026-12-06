@@ -2,7 +2,10 @@ import { Injectable, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, catchError, firstValueFrom, from, map, of, timeout } from 'rxjs';
 import * as engine from './engine/browser-model';
-import type { BrowserModel } from './engine/browser-model';
+import type { BrowserModel, Raw } from './engine/browser-model';
+import * as planner from './engine/robust-planner';
+import type { HrAction, PlanResult, RobustRecommendation } from './engine/robust-planner';
+export type { HrAction, PlanResult, Plan, PlanRow, RobustRecommendation } from './engine/robust-planner';
 
 export interface Driver {
   feature: string;
@@ -12,14 +15,7 @@ export interface Driver {
   direction: string;
 }
 
-export interface Recommendation {
-  feature: string;
-  current_value: string | number;
-  suggested_value: string | number;
-  new_probability: number;
-  risk_reduction: number;
-  new_risk_level: 'Low' | 'Medium' | 'High';
-}
+export type Recommendation = RobustRecommendation;
 
 export interface PredictionResponse {
   prediction: string;
@@ -123,6 +119,27 @@ export interface ModelReport {
   risk_management: { department: string; n: number; actual_leavers: number; Low: number; Medium: number; High: number; leavers_in_high_or_medium: number; mean_probability: number }[];
   risk_bands: { low: number; high: number };
   library_versions: Record<string, string>;
+  paper_protocol: {
+    closest: string; note: string;
+    protocols: Record<string, { mean_abs_gap: number; rf_department_mean_accuracy: number; lr_department_mean_accuracy: number;
+      departments: Record<string, DeptRow[]> }>;
+  };
+  novelty: {
+    name: string; n_models: number;
+    budget_curve: { budget: number; robust: CurvePoint; naive: CurvePoint }[]; plausible_model_test_auc: { min: number; max: number; mean: number };
+    fragile_top_action_share: number; at_risk_employees: number; pairs_evaluated: number; fragile_pair_share: number;
+    default_plan: { cohort_size: number; budget: number; replacement_cost: number; min_robustness: number; models: number;
+      robust: PlanSummary; naive: PlanSummary };
+    actions: HrAction[];
+  };
+}
+
+export interface CurvePoint { spend: number; employees: number; expected: number; cvar05: number; p05: number; median: number; probability_of_loss: number }
+
+export interface PlanSummary {
+  spend: number; employees_targeted: number; expected_net_saving: number; fragile_actions: number;
+  stress_test: { cvar05: number; p05: number; median: number; p95: number; mean: number; probability_of_loss: number; totals: number[] };
+  backtest: { targeted: number; actual_leavers_targeted: number; leaver_rate_targeted: number; cohort_leaver_rate: number };
 }
 
 export type EngineMode = 'detecting' | 'api' | 'browser' | 'unavailable';
@@ -179,6 +196,21 @@ export class PredictionService {
       });
     }
     return from(this.withModel(m => engine.costAnalysis(m, replacementCost, interventionCost)));
+  }
+
+  /** NOVELTY: risk-averse retention budget plan (Flask POST /plan, or the in-browser mirror). */
+  plan(employees: Raw[] | null, budget: number, replacementCost: number, costs: Record<string, number>, minRobustness: number): Observable<PlanResult> {
+    if (this.mode() === 'api') {
+      const body: Record<string, unknown> = { budget, replacement_cost: replacementCost, action_costs: costs, min_robustness: minRobustness };
+      if (employees) body['employees'] = employees;
+      return this.http.post<PlanResult>('/api/plan', body).pipe(map(r => ({ ...r, engine: 'api' as const })));
+    }
+    return from(this.withModel(m => planner.planBoth(m, employees ?? m.cohort, budget, replacementCost, costs, minRobustness)));
+  }
+
+  /** Demo workforce (held-out employees) + model, for batch scoring in the browser. */
+  async model$(): Promise<BrowserModel> {
+    return this.withModel(m => m);
   }
 
   /** Static JSON shipped with the site, so dashboards also work on GitHub Pages. */

@@ -1,0 +1,121 @@
+@let s = state.summary();
+@let r = state.report();
+<section class="hero-banner" reveal>
+  <div>
+    <span class="eyebrow light">Workforce retention overview</span>
+    <h2>Know who might leave, why, and the <em>safest</em> way to keep them.</h2>
+    <p>Risk scores from a leakage-free model (88.8% accuracy), and retention plans that hold up across 200 plausible models.</p>
+    <div class="hero-cta">
+      <a class="btn primary lg" routerLink="/employee">Check an employee</a>
+      <a class="btn glass lg" routerLink="/planner">Build a retention plan →</a>
+    </div>
+  </div>
+  <div class="hero-orb" aria-hidden="true">
+    <div class="orb-ring"><span>{{ s.high + s.medium }}</span><small>need attention</small></div>
+  </div>
+</section>
+
+<div class="kpi-grid">
+  <article class="tile" reveal style="--d:0">
+    <span class="tile-icon violet">👥</span>
+    <span class="tile-label">Employees analysed</span>
+    <strong class="tile-val" [countUp]="s.n"></strong>
+    <span class="tile-sub">{{ state.isDemo() ? 'demo workforce' : 'uploaded file' }}</span>
+  </article>
+  <article class="tile" reveal style="--d:1">
+    <span class="tile-icon red">🔥</span>
+    <span class="tile-label">High risk</span>
+    <strong class="tile-val bad" [countUp]="s.high"></strong>
+    <span class="tile-sub">{{ s.n ? pct(s.high / s.n) : 0 }}% of workforce</span>
+  </article>
+  <article class="tile" reveal style="--d:2">
+    <span class="tile-icon amber">⚠️</span>
+    <span class="tile-label">Medium risk</span>
+    <strong class="tile-val warn" [countUp]="s.medium"></strong>
+    <span class="tile-sub">worth a check-in</span>
+  </article>
+  <article class="tile" reveal style="--d:3">
+    <span class="tile-icon green">💸</span>
+    <span class="tile-label">Expected turnover cost</span>
+    <strong class="tile-val">{{ money(s.exposure) }}</strong>
+    <span class="tile-sub">≈ {{ s.expectedLeavers | number: '1.0-0' }} leavers × $15k replacement</span>
+  </article>
+</div>
+
+<div class="dash-grid">
+  <article class="card watch" reveal>
+    <div class="card-head">
+      <div><h3>Talk to these people first</h3><p class="muted small">Highest predicted risk of leaving</p></div>
+      <a class="link small" routerLink="/team">See everyone →</a>
+    </div>
+    <ul class="people">
+      @for (e of watchlist(); track e.row) {
+        <li>
+          <span class="avatar" [attr.data-level]="e.level">{{ e.role.charAt(0) }}</span>
+          <span class="who"><strong>Employee {{ e.id }}</strong><small>{{ e.role }} · {{ shortDept(e.department) }}{{ e.overtime === 'Yes' ? ' · overtime' : '' }}</small></span>
+          <span class="risk-meter"><span [style.width.%]="e.probability * 100" [attr.data-level]="e.level"></span></span>
+          <span class="risk-num" [attr.data-level]="e.level">{{ pct(e.probability) }}%</span>
+          <button type="button" class="btn ghost sm" (click)="open(e)">Open</button>
+        </li>
+      } @empty {
+        <li class="muted">Loading workforce…</li>
+      }
+    </ul>
+  </article>
+
+  <article class="card" reveal>
+    <div class="card-head"><div><h3>Risk by department</h3><p class="muted small">Share of employees in each band</p></div></div>
+    <div class="stack-list">
+      @for (d of departments(); track d.name) {
+        <div class="stack-row">
+          <div class="stack-head"><strong>{{ d.name }}</strong><span class="muted small">{{ d.n }} people · avg risk {{ pct(d.mean) }}%</span></div>
+          <div class="stack-bar">
+            <span class="s-low" [style.width.%]="(100 * d.low) / d.n">{{ d.low }}</span>
+            <span class="s-med" [style.width.%]="(100 * d.medium) / d.n">{{ d.medium || '' }}</span>
+            <span class="s-high" [style.width.%]="(100 * d.high) / d.n">{{ d.high || '' }}</span>
+          </div>
+        </div>
+      }
+    </div>
+    <div class="legend"><span><i class="s-low"></i>Low</span><span><i class="s-med"></i>Medium</span><span><i class="s-high"></i>High</span></div>
+  </article>
+
+  <article class="card" reveal>
+    <div class="card-head"><div><h3>What drives attrition here</h3><p class="muted small">Model importance (permutation, held-out data)</p></div></div>
+    <ui-bar-list [items]="drivers()" [compact]="true" />
+  </article>
+
+  <article class="card" reveal>
+    <div class="card-head"><div><h3>Attrition hotspots</h3><p class="muted small">Leaving rate per group · company average {{ r ? (r.dataset.attrition_rate * 100 | number: '1.0-0') : '16' }}%</p></div></div>
+    <ui-bar-list [items]="hotspots()" [compact]="true" [max]="0.5" />
+  </article>
+
+  @if (plan(); as p) {
+    <article class="card spotlight" reveal>
+      <span class="badge-novel">Unique to RetainIQ</span>
+      <h3>Retention spending that survives model uncertainty</h3>
+      <p class="muted">With a {{ money(p.budget) }} budget on the demo workforce, a typical single-model plan has a
+        {{ (p.naive.stress_test.probability_of_loss * 100) | number: '1.0-1' }}% chance of losing money across 200 plausible models.
+        RetainIQ's robust plan has {{ (p.robust.stress_test.probability_of_loss * 100) | number: '1.0-1' }}%.</p>
+      <div class="vs">
+        <div><span class="muted small">Single-model plan · worst 5%</span><strong>{{ money(p.naive.stress_test.cvar05) }}</strong></div>
+        <span class="vs-arrow">→</span>
+        <div class="good"><span class="muted small">Robust plan · worst 5%</span><strong>{{ money(p.robust.stress_test.cvar05) }}</strong></div>
+      </div>
+      <a class="btn primary" routerLink="/planner">Open the planner</a>
+    </article>
+  }
+
+  @if (r; as rep) {
+    <article class="card trust" reveal>
+      <h3>Can I trust these scores?</h3>
+      <ul class="checks">
+        <li><b>{{ rep.models[rep.champion].accuracy * 100 | number: '1.1-1' }}%</b> accuracy on 294 employees the model never saw</li>
+        <li><b>{{ nestedAcc() * 100 | number: '1.1-1' }}%</b> nested cross-validation accuracy (unbiased)</li>
+        <li>No data leakage: the paper's 97% only appears when duplicate rows leak into the test set</li>
+        <li>Protected attributes (age, gender, marital status) are never used as levers</li>
+      </ul>
+      <a class="link small" routerLink="/insights">See the full evidence →</a>
+    </article>
+  }
+</div>

@@ -1,0 +1,162 @@
+@let r = result();
+<section class="planner-hero" reveal>
+  <div>
+    <span class="badge-novel">Unique to RetainIQ · Rashomon-robust planning</span>
+    <h2>Spend your retention budget where it works <em>even if the model is wrong</em>.</h2>
+    <p class="muted">Most tools trust a single model. RetainIQ asks {{ state.model()?.robust?.weights?.length ?? 200 }} equally plausible models,
+      keeps only actions most of them agree on, and builds the plan with the best <b>worst-case</b> saving.</p>
+  </div>
+  <ol class="how">
+    <li><b>1</b><span>Test each action on 200 plausible models</span></li>
+    <li><b>2</b><span>Keep actions that lower risk in ≥{{ pct(minRobustness()) }}% of them</span></li>
+    <li><b>3</b><span>Pick the plan with the best worst-5% saving within budget</span></li>
+  </ol>
+</section>
+
+<div class="planner-grid">
+  <aside class="card controls" reveal>
+    <h3>Plan settings</h3>
+    <label class="slider">
+      <span>Retention budget <strong>{{ money(budget()) }}</strong></span>
+      <input type="range" min="0" max="200000" step="2500" [value]="budget()" (input)="budget.set(+$any($event.target).value)" aria-label="Budget" />
+    </label>
+    <label class="slider">
+      <span>Cost of losing one employee <strong>{{ money(replacement()) }}</strong></span>
+      <input type="range" min="5000" max="60000" step="1000" [value]="replacement()" (input)="replacement.set(+$any($event.target).value)" aria-label="Replacement cost" />
+    </label>
+    <label class="slider">
+      <span>Minimum model agreement <strong>{{ pct(minRobustness()) }}%</strong></span>
+      <input type="range" min="0.7" max="1" step="0.05" [value]="minRobustness()" (input)="minRobustness.set(+$any($event.target).value)" aria-label="Minimum robustness" />
+    </label>
+    <div class="workforce-box">
+      <span class="muted small">Workforce</span>
+      <strong>{{ state.workforceName() }}</strong>
+      <a class="link small" routerLink="/team">Upload your own CSV →</a>
+    </div>
+    <button type="button" class="btn ghost sm" (click)="showCosts.set(!showCosts())">{{ showCosts() ? 'Hide' : 'Edit' }} action costs</button>
+    @if (showCosts()) {
+      <ul class="cost-list">
+        @for (a of actions(); track a.id) {
+          <li>
+            <span><b>{{ a.label }}</b><small class="muted">{{ a.detail }}</small></span>
+            @if (a.cost_rate !== undefined) { <em class="muted small">{{ a.cost_rate * 100 }}% of salary</em> }
+            @else { <input type="number" min="0" step="100" [value]="costOf(a)" (change)="setCost(a.id, $any($event.target).value)" [attr.aria-label]="a.label + ' cost'" /> }
+          </li>
+        }
+      </ul>
+    }
+  </aside>
+
+  <section class="plan-results">
+    @if (error()) { <p class="alert">{{ error() }}</p> }
+    @if (r) {
+      <div class="compare" reveal>
+        <article class="cmp naive">
+          <header><span class="muted small">Typical tool</span><h4>Single-model plan</h4></header>
+          <dl>
+            <div><dt>Promised saving</dt><dd>{{ money(r.naive.expected_net_saving) }}</dd></div>
+            <div><dt>Worst 5% of models</dt><dd [class.bad]="r.naive.stress_test.cvar05 < 0">{{ money(r.naive.stress_test.cvar05) }}</dd></div>
+            <div><dt>Chance of losing money</dt><dd [class.bad]="r.naive.stress_test.probability_of_loss > 0">{{ r.naive.stress_test.probability_of_loss * 100 | number: '1.0-1' }}%</dd></div>
+            <div><dt>Spend · people</dt><dd>{{ money(r.naive.spend) }} · {{ r.naive.employees_targeted }}</dd></div>
+            <div><dt>Fragile actions used</dt><dd>{{ r.naive.fragile_actions }}</dd></div>
+          </dl>
+        </article>
+        <article class="cmp robust">
+          <header><span class="badge-novel">RetainIQ</span><h4>Robust plan</h4></header>
+          <dl>
+            <div><dt>Promised saving</dt><dd>{{ money(r.robust.expected_net_saving) }}</dd></div>
+            <div><dt>Worst 5% of models</dt><dd class="good">{{ money(r.robust.stress_test.cvar05) }}</dd></div>
+            <div><dt>Chance of losing money</dt><dd class="good">{{ r.robust.stress_test.probability_of_loss * 100 | number: '1.0-1' }}%</dd></div>
+            <div><dt>Spend · people</dt><dd>{{ money(r.robust.spend) }} · {{ r.robust.employees_targeted }}</dd></div>
+            <div><dt>Fragile actions used</dt><dd>{{ r.robust.fragile_actions }}</dd></div>
+          </dl>
+        </article>
+      </div>
+      <p class="callout small">
+        @if (r.robust.employees_targeted === 0) {
+          No action is safe enough for this team: in the worst 5% of plausible models every possible plan loses money
+          (single-model plan {{ money(r.naive.stress_test.cvar05) }}), so RetainIQ recommends <b>holding the budget</b> and monitoring instead.
+        } @else if (r.robust.stress_test.cvar05 > r.naive.stress_test.cvar05) {
+          In the worst 5% of plausible models, the robust plan still saves <b>{{ money(r.robust.stress_test.cvar05) }}</b>,
+          versus {{ money(r.naive.stress_test.cvar05) }} for the single-model plan.
+          @if (r.robust.spend < r.budget - 2500) { It deliberately leaves {{ money(r.budget - r.robust.spend) }} unspent, because more actions would only add risk. }
+        } @else {
+          At this setting both plans have a similar worst case. Try a smaller budget, where choosing well matters most.
+        }
+        <span class="muted">({{ r.models }} models · {{ r.cohort_size }} employees · {{ r.engine === 'api' ? 'Flask /plan' : 'in-browser engine' }})</span>
+      </p>
+
+      @if (hist(); as h) {
+        <article class="card" reveal>
+          <h3>Stress test: total saving across {{ r.models }} plausible models</h3>
+          <p class="muted small">Each bar counts models giving that total saving. The further right, the better; anything left of $0 is a loss.</p>
+          <svg viewBox="0 0 640 220" class="hist" role="img" aria-label="Distribution of plan savings across models">
+            <line x1="40" x2="620" y1="180" y2="180" class="axis-l" />
+            <line [attr.x1]="h.zero" [attr.x2]="h.zero" y1="20" y2="180" class="ref-l" />
+            <text [attr.x]="h.zero + 4" y="30" class="tick">$0</text>
+            @for (b of h.bars; track $index) {
+              <rect [attr.x]="b.x" [attr.y]="180 - b.naive" [attr.width]="b.w" [attr.height]="b.naive" class="h-naive" rx="2" />
+              <rect [attr.x]="b.x" [attr.y]="180 - b.robust" [attr.width]="b.w" [attr.height]="b.robust" class="h-robust" rx="2" />
+            }
+            <line [attr.x1]="h.naiveP" [attr.x2]="h.naiveP" y1="20" y2="180" class="p-naive" />
+            <line [attr.x1]="h.robustP" [attr.x2]="h.robustP" y1="20" y2="180" class="p-robust" />
+            @for (t of h.ticks; track t.x) { <text [attr.x]="t.x" y="200" text-anchor="middle" class="tick">{{ t.label }}</text> }
+          </svg>
+          <div class="legend"><span><i class="h-robust"></i>Robust plan</span><span><i class="h-naive"></i>Single-model plan</span><span class="muted small">dashed = 5th percentile</span></div>
+        </article>
+      }
+
+      <article class="card" reveal>
+        <div class="card-head">
+          <div><h3>Action plan</h3><p class="muted small">Who to approach, with which action, and how sure we are.</p></div>
+          <div class="seg">
+            <button type="button" [class.on]="view() === 'robust'" (click)="view.set('robust')">Robust</button>
+            <button type="button" [class.on]="view() === 'naive'" (click)="view.set('naive')">Single-model</button>
+            <button type="button" class="btn ghost sm" (click)="exportCsv()">Export CSV</button>
+          </div>
+        </div>
+        @if (plan(); as p) {
+          <div class="table-wrap">
+            <table class="data">
+              <thead><tr><th>Employee</th><th>Role</th><th>Risk now</th><th>Action</th><th>Cost</th><th>Risk after</th><th>Model agreement</th><th>Expected saving</th></tr></thead>
+              <tbody>
+                @for (row of p.plan; track row.row) {
+                  <tr>
+                    <td><b>#{{ row.employee_number ?? row.row + 1 }}</b></td>
+                    <td>{{ row.job_role }}<small class="muted block">{{ shortDept(row.department) }}</small></td>
+                    <td><span class="risk-num" [attr.data-level]="row.probability >= 0.6 ? 'High' : row.probability >= 0.35 ? 'Medium' : 'Low'">{{ pct(row.probability) }}%</span></td>
+                    <td>{{ row.label }}</td>
+                    <td>{{ money(row.cost) }}</td>
+                    <td>{{ pct(row.new_probability) }}%</td>
+                    <td><span class="agree" [class.weak]="row.robustness < 0.9"><span [style.width.%]="row.robustness * 100"></span></span> {{ pct(row.robustness) }}%</td>
+                    <td [class.good]="row.net_point > 0">{{ money(row.net_point) }}</td>
+                  </tr>
+                } @empty {
+                  <tr><td colspan="8" class="muted">No action is worth its cost at this budget.</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </article>
+    } @else {
+      <div class="card"><div class="skeleton"><span></span><span></span><span></span></div><p class="muted small">{{ running() ? 'Planning…' : 'Loading the model…' }}</p></div>
+    }
+
+    @if (curveChart(); as c) {
+      <article class="card" reveal>
+        <h3>Worst-case saving by budget</h3>
+        <p class="muted small">Demo workforce, default costs: average saving over the worst 5% of models. More budget does not help a single-model plan; it adds risk.</p>
+        <svg viewBox="0 0 640 220" class="hist" role="img" aria-label="Worst-case saving by budget">
+          <line x1="50" x2="620" [attr.y1]="c.zero" [attr.y2]="c.zero" class="ref-l" />
+          <path [attr.d]="c.naive" class="l-naive" /><path [attr.d]="c.robust" class="l-robust" />
+          @for (p of c.pts; track p.x) {
+            <circle [attr.cx]="p.x" [attr.cy]="p.yr" r="4" class="d-robust" /><circle [attr.cx]="p.x" [attr.cy]="p.yn" r="4" class="d-naive" />
+            <text [attr.x]="p.x" y="212" text-anchor="middle" class="tick">{{ p.label }}</text>
+          }
+        </svg>
+        <div class="legend"><span><i class="h-robust"></i>Robust plan</span><span><i class="h-naive"></i>Single-model plan</span></div>
+      </article>
+    }
+  </section>
+</div>

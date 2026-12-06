@@ -1,0 +1,182 @@
+<div class="page-intro" reveal>
+  <div>
+    <h2>Employee risk check</h2>
+    <p class="muted">Enter an employee's HR record (all <b>35 IBM HR columns</b>: {{ inputCount }} inputs + <i>Attrition</i>, which is what we predict),
+      or pick someone from your workforce.</p>
+  </div>
+  <div class="finder">
+    <input type="search" placeholder="Find employee # or job role…" [value]="search()" (input)="search.set($any($event.target).value)" aria-label="Find an employee" />
+    @if (search()) {
+      <ul class="finder-list">
+        @for (e of matches(); track e.row) {
+          <li><button type="button" (click)="loadRow(e.data)"><b>#{{ e.id }}</b> {{ e.role }} <span class="risk-num" [attr.data-level]="e.level">{{ pct(e.probability) }}%</span></button></li>
+        } @empty { <li class="muted small">No match</li> }
+      </ul>
+    }
+  </div>
+</div>
+
+<div class="predict-grid">
+  <form class="card form-card" reveal (submit)="$event.preventDefault(); submit()" novalidate aria-label="Employee profile">
+    <div class="form-head">
+      <div>
+        <h3>Employee record</h3>
+        <p class="muted small">{{ usedCount }} columns feed the model; 4 record columns are kept but removed by the paper's cleaning step;
+          the paper's 7 engineered features are derived automatically.</p>
+      </div>
+      <div class="ring" [style.--p]="filled() / fields.length" role="status" [attr.aria-label]="filled() + ' of ' + fields.length + ' fields complete'">
+        <span>{{ filled() }}<small>/{{ fields.length }}</small></span>
+      </div>
+    </div>
+
+    <div class="presets" role="group" aria-label="Example profiles">
+      <span class="muted small">Quick examples:</span>
+      <button type="button" class="chip-btn good" (click)="load('low_risk')">Low risk</button>
+      <button type="button" class="chip-btn warn" (click)="load('medium_risk')">Medium risk</button>
+      <button type="button" class="chip-btn bad" (click)="load('high_risk')">High risk</button>
+      <button type="button" class="chip-btn" (click)="clear()">Clear</button>
+    </div>
+
+    <div class="tabs" role="tablist" aria-label="Field groups">
+      @for (g of groups; track g.name) {
+        <button type="button" role="tab" class="tab" [class.active]="activeGroup() === g.name" [attr.aria-selected]="activeGroup() === g.name"
+                (click)="activeGroup.set(g.name)">
+          <span aria-hidden="true">{{ g.icon }}</span> {{ g.name }}
+          <span class="tab-count" [class.done]="groupFilled(g) === g.fields.length">{{ groupFilled(g) }}/{{ g.fields.length }}</span>
+        </button>
+      }
+    </div>
+
+    @for (g of groups; track g.name) {
+      <fieldset class="fields" [hidden]="activeGroup() !== g.name" role="tabpanel">
+        <legend class="sr">{{ g.name }}</legend>
+        @for (f of g.fields; track f.name) {
+          <label class="field" [class.removed]="f.removed">
+            <span class="field-label">{{ f.label }}@if (f.unit) { <small>{{ f.unit }}</small> }</span>
+            @if (f.kind === 'number') {
+              <input type="number" step="any" inputmode="decimal" [name]="f.name" [attr.min]="f.min" [attr.max]="f.max"
+                     [placeholder]="f.min + ' – ' + f.max" [value]="values()[f.name] ?? ''" (input)="set(f, $any($event.target).value)" />
+            } @else {
+              <select [name]="f.name" (change)="set(f, $any($event.target).value)" [disabled]="f.removed && (f.options?.length ?? 0) < 2">
+                <option value="" [selected]="values()[f.name] === null">Select…</option>
+                @for (o of f.options ?? []; track o.value) {
+                  <option [value]="o.value" [selected]="isSelected(f, o.value)">{{ o.label }}</option>
+                }
+              </select>
+            }
+            @if (f.note) { <small class="field-note">{{ f.note }}</small> }
+          </label>
+        }
+        @if (g.name === 'Employee record') {
+          <div class="field target-field">
+            <span class="field-label">Attrition <small>target column</small></span>
+            <output>{{ result() ? (result()!.prediction === 'Leaves' ? 'Yes (predicted)' : 'No (predicted)') : 'Predicted by the model' }}</output>
+          </div>
+        }
+      </fieldset>
+    }
+
+    @if (error()) { <p class="alert" role="alert">{{ error() }}</p> }
+
+    <div class="submit-row">
+      <button type="submit" class="btn primary lg" [disabled]="loading() || mode() === 'detecting' || mode() === 'unavailable'">
+        @if (loading()) { <span class="spinner" aria-hidden="true"></span> Scoring… } @else { Check attrition risk → }
+      </button>
+      <span class="muted small">
+        @switch (mode()) {
+          @case ('api') { Sent to Flask <code>POST /predict</code>. }
+          @case ('browser') { Scored privately in your browser — no data leaves this page. }
+          @case ('detecting') { Connecting to the prediction engine… }
+          @default { No prediction engine available. }
+        }
+      </span>
+    </div>
+  </form>
+
+  <aside class="card result-card" aria-live="polite" aria-label="Prediction result">
+    <ui-gauge [value]="result()?.probability_leave ?? null" [low]="low()" [high]="high()" />
+    @if (result(); as r) {
+      <div class="verdict" [attr.data-level]="r.risk_level">
+        <p class="big">{{ pct(r.probability_leave) }}<span>%</span></p>
+        <p class="level"><span class="dot"></span>{{ r.risk_level }} risk of leaving</p>
+        @if (previous() !== null) {
+          <p class="delta" [class.down]="r.probability_leave < previous()!">
+            {{ r.probability_leave < previous()! ? '▼' : '▲' }} {{ pct(previous()!) }}% → {{ pct(r.probability_leave) }}% after: {{ applied().join(', ') }}
+          </p>
+        }
+        <p class="decision" [class.on]="r.action_recommended">
+          {{ r.action_recommended ? '✔ Retention action recommended' : '○ No action needed' }}
+          <small>cost-optimal threshold {{ pct(threshold()) }}%</small>
+        </p>
+        <p class="muted">{{ advice(r.risk_level) }}</p>
+      </div>
+
+      @if (r.recommendations.length) {
+        <section class="recs">
+          <h4><span class="badge-novel">Unique</span> Actions that work across {{ models() }} models</h4>
+          <p class="muted small">Each action is tested on {{ models() }} equally plausible models. <b>Robust</b> = lowers risk in ≥90% of them.</p>
+          @for (rec of r.recommendations; track rec.action) {
+            <div class="rec" [attr.data-verdict]="rec.verdict">
+              <div class="rec-main">
+                <div class="rec-title">
+                  <strong>{{ rec.label }}</strong>
+                  <span class="verdict-chip" [attr.data-verdict]="rec.verdict">{{ rec.verdict === 'robust' ? '✓ Robust' : '! Fragile' }}</span>
+                </div>
+                <div class="muted small">{{ labels[rec.feature] }}: {{ rec.current_value }} → {{ rec.suggested_value }} · cost {{ money(rec.cost) }}</div>
+                <div class="robust-bar" [title]="'Lowers risk in ' + pct(rec.robustness) + '% of models'">
+                  <span [style.width.%]="rec.robustness * 100"></span>
+                </div>
+                <div class="small rec-stats">
+                  <span>Works in <b>{{ pct(rec.robustness) }}%</b> of models</span>
+                  <span>Risk −{{ rec.risk_reduction * 100 | number: '1.0-1' }} pts <span class="muted">(range {{ rec.reduction_low * 100 | number: '1.0-1' }} to {{ rec.reduction_high * 100 | number: '1.0-1' }})</span></span>
+                  <span>→ {{ pct(rec.new_probability) }}% ({{ rec.new_risk_level }})</span>
+                </div>
+              </div>
+              <button type="button" class="btn ghost sm" (click)="apply(rec)">Apply</button>
+            </div>
+          }
+          <a class="link small" routerLink="/planner">Plan actions for the whole team within a budget →</a>
+        </section>
+      } @else if (r.risk_level !== 'Low') {
+        <p class="muted small">No HR-controllable change lowers this estimate.</p>
+      }
+
+      <section class="drivers">
+        <h4>Why this score</h4>
+        <p class="muted small">Change in risk if each factor were set to a typical value.</p>
+        <ul>
+          @for (d of r.drivers; track d.feature) {
+            <li>
+              <span class="d-name">{{ d.label }} <em>{{ d.value }}</em></span>
+              <span class="d-track">
+                <span class="d-bar" [class.up]="d.impact > 0" [class.down]="d.impact < 0"
+                      [style.width.%]="(50 * (d.impact < 0 ? -d.impact : d.impact)) / maxImpact()"></span>
+              </span>
+              <span class="d-num" [class.up]="d.impact > 0">{{ d.impact > 0 ? '+' : '' }}{{ d.impact * 100 | number: '1.0-1' }}</span>
+            </li>
+          }
+        </ul>
+      </section>
+
+      @if (derived().length) {
+        <details class="derived">
+          <summary>Paper features derived for this employee (7)</summary>
+          <dl>@for (d of derived(); track d.label) { <div><dt>{{ d.label }}</dt><dd>{{ d.value }}</dd></div> }</dl>
+        </details>
+      }
+
+      <p class="meta">
+        <span class="engine-pill" [attr.data-engine]="r.engine">{{ r.engine === 'api' ? 'Flask API' : 'In-browser' }}</span>
+        {{ r.model }} v{{ r.model_version }} · {{ r.latency_ms }} ms
+      </p>
+      <p class="disclaimer">{{ r.disclaimer }}</p>
+    } @else if (loading()) {
+      <div class="skeleton"><span></span><span></span><span></span></div>
+    } @else {
+      <div class="empty">
+        <p class="big-muted">?</p>
+        <p class="muted">Fill in the record, search an employee above, or load an example to see the risk, why, and which actions reliably help.</p>
+      </div>
+    }
+  </aside>
+</div>
