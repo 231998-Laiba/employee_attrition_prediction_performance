@@ -183,8 +183,19 @@ frontend/  Angular 21 standalone app
            src/app/sections/ research · novelty (supporting analyses)   src/app/ui/ SVG charts, directives
            public/model-report.json  public/model-browser.json   proxy.conf.json
 docs/      TECHNICAL_REPORT.md  model_report.json  charts/ (9 figures)  environment.txt
-.github/workflows/  ci.yml  pages.yml        Dockerfile  render.yaml  run_local.ps1
+.github/workflows/  ci.yml  pages.yml  docker-build.yml        Dockerfile  render.yaml  run_local.ps1
+compose.yaml  backend/Dockerfile  frontend/Dockerfile  (Docker Compose stack, see DOCKER_GUIDE.md)
 ```
+
+## 5a. Run with Docker (Lab 13)
+Both parts run as containers: `retainiq-backend` (Flask API + model, port 5000) and `retainiq-frontend` (Angular, port 4200).
+
+```powershell
+docker compose up --build -d   # build both images and start both containers
+docker compose ps              # both should be "Up"
+docker compose down            # stop and remove the containers
+```
+Then open http://localhost:4200 (website) and http://localhost:5000/health (API). Full beginner walkthrough: [DOCKER_GUIDE.md](DOCKER_GUIDE.md). CI: `.github/workflows/docker-build.yml` builds both images and checks `/health` on every push.
 
 ## 5. Run locally (Windows PowerShell)
 Prerequisites: Python 3.12+ (developed on 3.14, CI uses 3.12), Node.js 20.19+ or 22 LTS, Git. Recorded versions: `docs/environment.txt`.

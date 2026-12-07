@@ -1,0 +1,357 @@
+% =====================================================================
+%  RetainIQ paper - IEEE conference format (IEEEtran).
+%  Overleaf: New Project -> Upload Project (zip of this folder), or open the
+%  official IEEE conference template and paste this file over main.tex.
+%
+%  Every place you need to add a diagram is a grey box that says
+%  "ADD FIGURE HERE". Search this file for:  >>> FIGURE
+%  To replace a box: delete the \figbox{...}{...} line and uncomment the
+%  \includegraphics line under it (put your image in a folder called figures/).
+%  Lines marked  % TODO  need your details or a quick check.
+% =====================================================================
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage[hidelinks]{hyperref}
+
+% Grey placeholder box used until you add your own diagrams.
+\newcommand{\figbox}[2]{%
+  \fcolorbox{gray}{gray!10}{\parbox[c][#2][c]{0.94\linewidth}{\centering
+  \textbf{ADD FIGURE HERE}\\[2pt]\footnotesize #1}}}
+
+\begin{document}
+
+\title{Robust Retention Planning Under Model Multiplicity:\\
+A Leakage-Free Re-examination of Machine-Learning\\ Employee Attrition Prediction}
+
+% TODO: your name, student ID, department, university. (No email needed.)
+\author{\IEEEauthorblockN{Your Name}
+\IEEEauthorblockA{Student ID 231998\\
+Department of Computer Science\\
+Your University, City, Country}}
+
+\maketitle
+
+% ---------------------------------------------------------------------
+\begin{abstract}
+Machine-learning studies of employee attrition often report near-perfect accuracy, and they stop at prediction. We re-implement the method of Pratama \emph{et al.}~\cite{pratama2024} on the full IBM HR dataset (1,470 employees, 35 columns), including its feature merging, six engineered features, preprocessing and 80/20 protocol. Evaluated correctly, Logistic Regression reaches 86.4\% accuracy and Random Forest 83.7\%. The paper's 97.7\% Random Forest result is reproduced (97.8\%) only when the minority class is oversampled before the split, which puts 98\% of test leavers into the training set. A tuned, leakage-free Logistic Regression achieves 88.8\% test accuracy (95\% CI 85.0--92.2\%) and 88.4\% nested cross-validation accuracy. We then introduce the \emph{Rashomon-Robust Retention Planner}. It evaluates every employee--intervention pair across 200 equally plausible bootstrap models and allocates an HR budget to maximise the conditional value-at-risk (CVaR$_{5\%}$) of total savings. On held-out employees, the plausible models disagree on 17.8\% of employee--intervention pairs. The robust plan has a positive worst-case saving at every budget tested, and it lost money in none of the 200 models. A single-model plan loses money in up to 6\% of models. The system is deployed as a tested web application with a Flask API and an in-browser engine.
+\end{abstract}
+
+\begin{IEEEkeywords}
+employee attrition, data leakage, model multiplicity, Rashomon effect, conditional value-at-risk, prescriptive analytics, HR analytics
+\end{IEEEkeywords}
+
+% ---------------------------------------------------------------------
+\section{Introduction}
+Employee turnover is costly: replacing an employee can cost a substantial share of annual salary. Predictive HR analytics therefore aims to flag employees at risk of leaving early enough for HR to act. Pratama \emph{et al.}~\cite{pratama2024} proposed feature engineering with Logistic Regression and Random Forest models per department and reported accuracies up to 99.4\%.
+
+Two gaps motivate this work. First, scores this high on a small, imbalanced dataset call for a careful check of the evaluation protocol~\cite{kaufman2012leakage}. Second, prediction alone does not tell HR \emph{what to do} or \emph{how to spend a limited budget}. Recommendations computed from a single fitted model are also fragile: many models fit the data almost equally well yet disagree on individual cases. This is the Rashomon effect~\cite{breiman2001two}, also known as predictive multiplicity~\cite{marx2020multiplicity}.
+
+\textbf{Contributions.}
+\begin{enumerate}
+  \item A faithful, leakage-free reproduction of~\cite{pratama2024} on all 1,470 employees and all 35 columns, with a controlled leakage audit and a protocol search that explains the published numbers.
+  \item A tuned champion model selected without touching the test set, reported with nested cross-validation and bootstrap confidence intervals.
+  \item \textbf{Novelty:} the Rashomon-Robust Retention Planner. It reports per-recommendation model agreement and solves a budget allocation that maximises worst-case (CVaR) savings across 200 plausible models.
+  \item An open, tested, deployed web application for HR users.
+\end{enumerate}
+
+% >>> FIGURE 1: graphical overview (put it here, top of page 2, or as a teaser)
+\begin{figure}[t]
+  \centering
+  \figbox{Fig.~1 -- Overview diagram: HR data $\rightarrow$ paper pipeline $\rightarrow$ leakage-free model $\rightarrow$ 200 plausible models $\rightarrow$ robust budget plan $\rightarrow$ HR web app.}{3.6cm}
+  % \includegraphics[width=\linewidth]{figures/overview.pdf}
+  \caption{Overview of the proposed system.}
+  \label{fig:overview}
+\end{figure}
+
+% ---------------------------------------------------------------------
+\section{Related Work}
+\textbf{Attrition prediction.} Many studies apply standard classifiers to the IBM HR dataset~\cite{ibmhr}, including~\cite{pratama2024}. Leakage-free evaluations report substantially lower scores than many published results~\cite{mdpi2026leakage}. % TODO verify this citation's details
+
+\textbf{Retention decisions.} Counterfactual explanations for attrition~\cite{artelt2023} suggest changes for one employee. The Counterfactual--Dialectical Optimization framework~\cite{cdo2025} combines prediction, causal inference and budget-constrained allocation. Open-source optimisers~\cite{octaviopb} solve integer programs for retention budgets with Monte Carlo forecast bands. All of these rely on a single fitted predictive model.
+
+\textbf{Model multiplicity and robust recourse.} Predictive multiplicity~\cite{marx2020multiplicity} and Rashomon-set analyses~\cite{watson2024churn} show that near-optimal models disagree. Robust recourse methods~\cite{upadhyay2021roar} make individual explanations hold under model shifts, but they do not address budgets or portfolios.
+
+\textbf{Gap.} We found no attrition work that combines (i) scoring interventions across a set of plausible models, (ii) per-recommendation agreement, and (iii) budget optimisation of the worst-case total saving. Table~\ref{tab:prior} summarises the comparison.
+
+% >>> TABLE (no diagram needed) - prior work comparison
+\begin{table}[t]
+\centering
+\caption{Comparison with prior work.}
+\label{tab:prior}
+\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Work & Interventions & Budget & Model uncertainty \\
+\midrule
+Pratama \emph{et al.}~\cite{pratama2024} & -- & -- & -- \\
+Artelt \& Gregoriades~\cite{artelt2023} & \checkmark & -- & -- \\
+CDO framework~\cite{cdo2025} & \checkmark & \checkmark & -- \\
+Budget optimiser~\cite{octaviopb} & \checkmark & \checkmark & forecasts only \\
+ROAR~\cite{upadhyay2021roar} & \checkmark & -- & \checkmark{} (individual) \\
+\textbf{This work} & \checkmark & \checkmark & \checkmark{} (portfolio CVaR) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ---------------------------------------------------------------------
+\section{Data}
+We use the IBM HR Analytics Employee Attrition \& Performance dataset~\cite{ibmhr}: 1,470 employees and 35 columns, of which 237 (16.1\%) left. The target is \texttt{Attrition}. All 34 input columns are accepted. Following~\cite{pratama2024}, a cleaning step fitted on the training data removes the constant columns (\texttt{EmployeeCount}, \texttt{Over18}, \texttt{StandardHours}) and the identifier \texttt{EmployeeNumber}. This leaves 23 numeric and 7 categorical inputs. There are no missing values.
+
+% >>> FIGURE 2: data overview (class balance + attrition by department)
+%     You already have this chart: docs/charts/1_attrition_distribution.png
+\begin{figure}[t]
+  \centering
+  \figbox{Fig.~2 -- Class distribution (1,233 stayed / 237 left) and attrition rate by department.}{3.2cm}
+  % \includegraphics[width=\linewidth]{figures/1_attrition_distribution.png}
+  \caption{Attrition distribution in the IBM HR dataset.}
+  \label{fig:data}
+\end{figure}
+
+% ---------------------------------------------------------------------
+\section{Methodology}
+\subsection{Paper Pipeline (Reproduction)}
+We implement the method of~\cite{pratama2024} as one scikit-learn~\cite{sklearn} pipeline:
+\begin{itemize}
+  \item feature merging (\texttt{Education\_EducationField});
+  \item six engineered features (\texttt{Avg\_Age\_in\_Department}, \texttt{Age\_Category}, \texttt{Tenure\_Ratio}, \texttt{Experience\_Per\_Year}, \texttt{Salary\_Category}, \texttt{HourlyRate\_Efficiency});
+  \item median and mode imputation, one-hot encoding and standardisation;
+  \item a stratified 80/20 split (seed 42);
+  \item Logistic Regression (\texttt{max\_iter}=1000) and a default Random Forest~\cite{breiman2001rf}.
+\end{itemize}
+Department mean ages and salary tertiles are learned from training rows only.
+
+% >>> FIGURE 3: methodology flowchart (the main pipeline diagram of the paper)
+\begin{figure*}[t]
+  \centering
+  \figbox{Fig.~3 -- Methodology flowchart: raw data (35 columns) $\rightarrow$ cleaning $\rightarrow$ 7 engineered features $\rightarrow$ impute / one-hot / scale $\rightarrow$ 80/20 split $\rightarrow$ (A) paper replication, (B) leakage audit, (C) tuned models with 5-fold CV and nested CV, (D) cost threshold, (F) robust planner.}{4.2cm}
+  % \includegraphics[width=\textwidth]{figures/methodology.pdf}
+  \caption{End-to-end methodology. Stages A--F are described in Section~IV.}
+  \label{fig:method}
+\end{figure*}
+
+\subsection{Leakage Audit and Protocol Search}
+We repeat the replication after randomly oversampling leavers to class balance \emph{before} splitting, a common error. We then count how many test rows are exact copies of training rows. Because Table~1 of~\cite{pratama2024} reports one model per department, we also run this leaky protocol within each department. Each protocol is scored by its mean absolute gap to the 24 published values (accuracy, AUC, precision and recall for 3 departments $\times$ 2 models).
+
+% >>> FIGURE 4: leakage illustration (optional but impressive)
+\begin{figure}[t]
+  \centering
+  \figbox{Fig.~4 -- How oversampling before the split leaks: duplicated leavers appear on both sides of the train/test split (49\% of test rows, 98\% of test leavers).}{3.4cm}
+  % \includegraphics[width=\linewidth]{figures/leakage.pdf}
+  \caption{Data leakage caused by oversampling before the train/test split.}
+  \label{fig:leak}
+\end{figure}
+
+\subsection{Leakage-Free Model Optimisation}
+Logistic Regression, Random Forest, HistGradientBoosting and a stacking ensemble are tuned with grid search and 5-fold stratified cross-validation (ROC-AUC) on the training split only. The champion is chosen with the one-standard-error rule, which prefers the simplest model within one standard error of the best cross-validation score. The test set is never used for selection. Generalisation is estimated with nested cross-validation (5$\times$2 outer, 5-fold inner) and a 1,000-resample bootstrap of the test set~\cite{efron1979}.
+
+\subsection{Rashomon-Robust Retention Planner (Novelty)}
+\textbf{Plausible models.} We refit the champion classifier on $B=200$ bootstrap resamples of the training split, keeping its fitted preprocessing. This gives models $p_1,\dots,p_B$ in one feature space.
+
+\textbf{Actions.} Let $\mathcal{A}$ be eight HR interventions with costs $c_a$. Six have fixed costs: end overtime (\$4k), reduce frequent travel (\$1.5k), stock options (\$2.5k), training (\$1k), flexible schedule (\$2k) and role enrichment (\$1.5k). The other two are team climate (\$1k) and a raise costing 5\% of annual income. Protected attributes are never changed. For employee $i$ and action $a$:
+\begin{equation}
+\Delta_b(i,a) = p_b(x_i) - p_b(x_i^{a}), \qquad
+\rho(i,a) = \frac{1}{B}\sum_{b=1}^{B} \mathbb{1}[\Delta_b(i,a) > 0],
+\end{equation}
+where $x_i^{a}$ is the record after the action and $\rho$ is the \emph{model agreement}. An action is \emph{robust} if $\rho \ge 0.9$.
+
+\textbf{Objective.} With replacement cost $R$ and decision $z_{ia}\in\{0,1\}$, the saving under model $b$ is
+\begin{equation}
+S_b(z) = \sum_{i,a} z_{ia}\,\big(R\,\Delta_b(i,a) - c_a\big).
+\end{equation}
+We solve
+\begin{equation}
+\max_{z}\ \mathrm{CVaR}_{5\%}\big(S_1(z),\dots,S_B(z)\big)
+\ \ \text{s.t.}\ \sum_{i,a} z_{ia} c_a \le \text{budget},\ \sum_a z_{ia}\le 1,
+\end{equation}
+over robust actions only, where CVaR$_{5\%}$~\cite{rockafellar2000cvar} is the mean of the worst 5\% of models. The empty plan (CVaR $=0$) is the baseline.
+
+\textbf{Solver.} Algorithm~\ref{alg:planner} alternates an exact multiple-choice knapsack, solved by dynamic programming, with a re-weighting of scenarios toward the current worst models. The \emph{single-model} baseline solves the same knapsack on the champion's point estimates.
+
+\begin{algorithm}[t]
+\caption{Iterated worst-case knapsack}
+\label{alg:planner}
+\begin{algorithmic}[1]
+\STATE $w \leftarrow (1/B,\dots,1/B)$; best $\leftarrow$ empty plan (CVaR $0$)
+\FOR{$t = 1$ to $15$}
+  \STATE $v_{ia} \leftarrow R\,(\Delta(i,a)\cdot w) - c_a$ for robust $(i,a)$ with $v_{ia}>0$
+  \STATE $z \leftarrow$ \textsc{MultipleChoiceKnapsack}$(v, c, \text{budget})$
+  \STATE compute $S_b(z)$ for all $b$; if CVaR$_{5\%}(S)$ improves, best $\leftarrow z$
+  \STATE $W \leftarrow$ indices of the 10 smallest $S_b$
+  \STATE $w \leftarrow \tfrac12 w + \tfrac12 \,\mathrm{Uniform}(W)$
+\ENDFOR
+\RETURN best
+\end{algorithmic}
+\end{algorithm}
+
+% >>> FIGURE 5: the novelty diagram (MOST IMPORTANT diagram - make it look great)
+\begin{figure*}[t]
+  \centering
+  \figbox{Fig.~5 -- Rashomon-Robust Retention Planner: (1) 200 bootstrap models $\rightarrow$ (2) each employee $\times$ action scored by all models (agreement \%, reduction band) $\rightarrow$ (3) keep robust actions $\rightarrow$ (4) CVaR knapsack within budget $\rightarrow$ (5) stress test vs single-model plan.}{4.2cm}
+  % \includegraphics[width=\textwidth]{figures/robust_planner.pdf}
+  \caption{The proposed Rashomon-Robust Retention Planner.}
+  \label{fig:planner}
+\end{figure*}
+
+% ---------------------------------------------------------------------
+\section{Results}
+\subsection{Reproduction and Leakage Audit}
+Table~\ref{tab:protocol} compares the published results with our protocols. Under correct evaluation the paper's models reach 0.863 (LR) and 0.842 (RF) department-mean accuracy. With oversampling before the split, 49.2\% of test rows and 98.4\% of test leavers are copies of training rows. Per-department leaky Random Forests reach 0.978, matching the published 0.977. The published LR results are not reproduced by any protocol.
+
+\begin{table}[t]
+\centering
+\caption{Department-mean accuracy: published vs.\ reproduced protocols.}
+\label{tab:protocol}
+\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Protocol & RF & LR & Gap to paper \\
+\midrule
+Paper (published)~\cite{pratama2024} & 0.977 & 0.946 & -- \\
+Correct (no leakage) & 0.842 & 0.863 & 0.403 \\
+Leaky, global model & 0.956 & 0.805 & 0.097 \\
+Leaky, per department & \textbf{0.978} & 0.839 & \textbf{0.094} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% >>> FIGURE 6: paper vs reproduction bar chart - you already have docs/charts/8_paper_vs_reproduction.png
+\begin{figure}[t]
+  \centering
+  \figbox{Fig.~6 -- Per-department accuracy: paper vs.\ leaky vs.\ correct reproduction.}{3.4cm}
+  % \includegraphics[width=\linewidth]{figures/8_paper_vs_reproduction.png}
+  \caption{Per-department accuracy under each protocol.}
+  \label{fig:paperrepro}
+\end{figure}
+
+\subsection{Leakage-Free Models}
+\begin{table}[t]
+\centering
+\caption{Held-out test set ($n=294$). Champion marked $\star$.}
+\label{tab:models}
+\footnotesize
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Metric & LR$\star$ & RF & GB & Stack \\
+\midrule
+CV ROC-AUC & 0.844 & 0.813 & 0.818 & 0.846 \\
+Test accuracy & \textbf{0.888} & 0.823 & 0.857 & 0.888 \\
+Test ROC-AUC & 0.822 & 0.780 & 0.801 & 0.822 \\
+PR-AUC & 0.624 & 0.413 & 0.533 & 0.616 \\
+Weighted F1 & 0.870 & 0.779 & 0.825 & 0.870 \\
+MCC & 0.511 & 0.087 & 0.321 & 0.511 \\
+Train$-$test gap & +0.009 & +0.071 & +0.071 & +0.035 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:models} shows that the L1-regularised Logistic Regression ($C=0.3$) is the champion. Its nested CV accuracy is $0.884\pm0.013$ (ROC-AUC $0.834\pm0.030$), and its test accuracy has a 95\% CI of 0.850--0.922. The majority-class baseline is 0.840. A target above 90\% is therefore not reachable without leakage on this data.
+
+% >>> FIGURE 7: ROC curves - docs/charts/4_roc_curves.png (and/or 3_confusion_matrices.png)
+\begin{figure}[t]
+  \centering
+  \figbox{Fig.~7 -- ROC curves of the four tuned models on the test set (champion highlighted).}{4.2cm}
+  % \includegraphics[width=\linewidth]{figures/4_roc_curves.png}
+  \caption{ROC curves on the held-out test set.}
+  \label{fig:roc}
+\end{figure}
+
+% >>> FIGURE 8 (optional): feature importance - docs/charts/6_feature_importance.png
+
+\subsection{Robust Retention Planning}
+The 200 plausible models have test ROC-AUC between 0.756 and 0.853, comparable to the champion's 0.822. They disagree ($\rho<0.9$) on 17.8\% of the 1,636 employee--intervention pairs. Table~\ref{tab:budget} compares the two planners on the 294 held-out employees with $R=\$15{,}000$.
+
+\begin{table}[t]
+\centering
+\caption{Worst-case saving (CVaR$_{5\%}$) and probability of loss across 200 models.}
+\label{tab:budget}
+\footnotesize
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+& \multicolumn{2}{c}{Single-model plan} & \multicolumn{2}{c}{Robust plan (ours)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Budget & CVaR & P(loss) & CVaR & P(loss) \\
+\midrule
+\$10k & $-$\$1,503 & 6.0\% & \textbf{\$860} & \textbf{0\%} \\
+\$20k & $-$\$1,994 & 4.5\% & \textbf{\$2,859} & \textbf{0\%} \\
+\$30k & \$1,190 & 1.0\% & \textbf{\$4,046} & \textbf{0\%} \\
+\$60k & \$4,327 & 0.5\% & \textbf{\$5,632} & \textbf{0\%} \\
+\$100k & \$1,650 & 2.0\% & \textbf{\$5,574} & \textbf{0\%} \\
+\$150k & $-$\$831 & 2.5\% & \textbf{\$5,574} & \textbf{0\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At every budget the robust plan has the higher worst case and never loses money. Beyond \$67.5k it stops spending, while the single-model plan keeps buying uncertain actions and its worst case declines. Robustness costs little: at \$60k the expected saving is \$25.7k vs.\ \$27.4k. In a backtest, 16 of the 27 employees targeted at \$60k actually left (59\% vs.\ a 16\% base rate).
+
+% >>> FIGURE 9: stress-test histogram (screenshot from the website's Planner page, or plot it)
+\begin{figure}[t]
+  \centering
+  \figbox{Fig.~9 -- Distribution of total saving across 200 models: robust plan vs.\ single-model plan, with 5th percentiles marked.}{3.6cm}
+  % \includegraphics[width=\linewidth]{figures/stress_test.png}
+  \caption{Stress test of the two plans at a \$60k budget.}
+  \label{fig:stress}
+\end{figure}
+
+% >>> FIGURE 10: worst-case saving vs budget line chart (data = Table IV)
+\begin{figure}[t]
+  \centering
+  \figbox{Fig.~10 -- Worst-case (CVaR$_{5\%}$) saving vs.\ budget for both planners.}{3.4cm}
+  % \includegraphics[width=\linewidth]{figures/cvar_by_budget.pdf}
+  \caption{Worst-case saving as the budget grows.}
+  \label{fig:budget}
+\end{figure}
+
+% ---------------------------------------------------------------------
+\section{System Implementation}
+The pipeline, the 200 plausible models and the demo workforce are saved in one bundle served by a Flask API. Its endpoints are \texttt{/predict}, \texttt{/plan}, \texttt{/actions}, \texttt{/report} and \texttt{/cost-analysis}. An Angular application provides a dashboard, an employee risk check, a team CSV scan and the retention planner. For static hosting on GitHub Pages, the model and planner are re-implemented in TypeScript. Automated tests confirm identical probabilities (within $10^{-6}$) and identical plans. GitHub Actions runs 52 Python and 15 TypeScript tests, retrains the model from scratch and redeploys on every push.
+
+\subsection{Reproducibility and Deployment}
+The two parts of the system are packaged as separate Docker images. The backend image (\texttt{python:3.12-slim}) installs the pinned requirements, copies the API code and the trained model bundle, and serves the API with Gunicorn on port 5000. The frontend image (\texttt{node:20-alpine}) installs the npm packages and runs the Angular server on port 4200. Its proxy forwards \texttt{/api} requests to the Compose service name \texttt{backend}, so the browser needs no cross-origin access. \texttt{.dockerignore} files keep \texttt{venv}, \texttt{node\_modules}, build output and Git metadata out of the build context. A root \texttt{compose.yaml} builds both images and starts them on a shared network with \texttt{docker compose up --build}. The code and deployment files live in one GitHub repository. A GitHub Actions workflow (\texttt{docker-build.yml}) runs on every push and pull request to \texttt{main}: it builds both images, starts the stack and calls \texttt{/health}. A separate workflow runs the unit tests and retrains the model. A green Docker run shows that the images build and that the API starts on a clean machine. It is not evidence of model accuracy, production readiness or public deployment. % TODO: add screenshots of docker compose ps, Docker Desktop and the green Actions run as Fig.~13
+
+% >>> FIGURE 13: Docker evidence (docker compose ps output / Docker Desktop containers / green GitHub Actions run)
+\begin{figure}[t]
+  \centering
+  \figbox{Fig.~13 -- Docker Desktop showing the retainiq-backend and retainiq-frontend containers running, and the green GitHub Actions Docker build.}{3.6cm}
+  % \includegraphics[width=\linewidth]{figures/docker_evidence.png}
+  \caption{Containerised deployment and CI evidence.}
+  \label{fig:docker}
+\end{figure}
+
+% >>> FIGURE 11: system architecture diagram
+\begin{figure}[t]
+  \centering
+  \figbox{Fig.~11 -- Architecture: Docker Compose network with frontend container (Angular, :4200) $\leftrightarrow$ proxy $\leftrightarrow$ backend container (Flask API + model bundle, :5000); git push $\rightarrow$ GitHub Actions (tests, retrain, build) $\rightarrow$ GitHub Pages (in-browser engine).}{3.6cm}
+  % \includegraphics[width=\linewidth]{figures/architecture.pdf}
+  \caption{Deployment architecture.}
+  \label{fig:arch}
+\end{figure}
+
+% >>> FIGURE 12: website screenshot(s) - Planner page and Employee risk check
+\begin{figure}[t]
+  \centering
+  \figbox{Fig.~12 -- Screenshot of the RetainIQ retention planner (robust vs.\ single-model comparison).}{4cm}
+  % \includegraphics[width=\linewidth]{figures/screenshot_planner.png}
+  \caption{The RetainIQ web application.}
+  \label{fig:ui}
+\end{figure}
+
+% ---------------------------------------------------------------------
+\section{Discussion and Limitations}
+The model is associational: interventions are what-ifs under the model, not proven causal effects. The planner guards against \emph{model} uncertainty, not confounding. The dataset is small and public, and the HR department has only 15 test employees. Protected attributes are model inputs, so a fairness audit is required before real use, although they are never used as levers. Cost figures are illustrative defaults that HR can edit.
+
+\section{Conclusion}
+Correctly evaluated, the method of~\cite{pratama2024} reaches about 86\% accuracy. Its published 97.7\% is reproduced only under data leakage. A tuned leakage-free model reaches 88.8\%. Treating the set of plausible models as a source of risk turns attrition prediction into robust decision support: the proposed planner keeps the worst case positive and lost money in none of the 200 models. Future work includes causal effect estimation through pilot interventions, probability calibration and fairness constraints in the planner.
+
+% ---------------------------------------------------------------------
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

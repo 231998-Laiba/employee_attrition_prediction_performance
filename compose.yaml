@@ -1,0 +1,19 @@
+# Runs the whole project with one command:  docker compose up --build
+services:
+  backend:
+    build: ./backend
+    image: retainiq-backend
+    container_name: retainiq-backend
+    ports:
+      - "5000:5000"          # host port : container port
+    volumes:
+      - ./docs:/docs:ro      # model report shown on the Insights page (read-only)
+
+  frontend:
+    build: ./frontend
+    image: retainiq-frontend
+    container_name: retainiq-frontend
+    ports:
+      - "4200:4200"
+    depends_on:
+      - backend
